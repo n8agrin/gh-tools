@@ -4,8 +4,9 @@
 //   --dry-run                     say what it would start, and change nothing
 import { loadConfig } from './config';
 import { existsSync } from 'node:fs';
-import { fetchQueue, moveLabel, prState, viewer, type Issue } from './github';
-import { answered, orphaned, pick, sweepable } from './pick';
+import { fetchFixQueue, fetchQueue, moveLabel, prState, recentComments, viewer, type Issue } from './github';
+import { latestFixRequest } from './fixreq';
+import { answered, fixTargets, orphaned, pick, sweepable } from './pick';
 import { kindOf } from './route';
 import { listRuns } from './runs';
 import { projectStatus, removeWorktree, work, type Begin } from './worker';
@@ -45,9 +46,10 @@ async function sweep(s: Awaited<ReturnType<typeof loadConfig>>) {
 
 async function tick() {
   const s = await loadConfig();
-  const all = [s.ready, s.working, s.blocked];
+  const all = [s.ready, s.working, s.blocked, s.fix];
   const { ready, working, blocked, inFlight } = await fetchQueue(Object.keys(s.repos), s);
-  const runs = new Map((await listRuns()).map((r) => [r.url, r]));
+  const runList = await listRuns();
+  const runs = new Map(runList.map((r) => [r.url, r]));
   const busy = new Set(running.keys());
   const next = pick(ready, inFlight, s.cap, busy);
   const answers = answered(blocked, runs, await viewer(), busy);
@@ -66,6 +68,23 @@ async function tick() {
   for (const issue of lost) await go(issue, null, { resume: true, message: RESTARTED }, 'pick up');
   for (const { issue, answer } of answers) await go(issue, s.blocked, { resume: true, message: `Your question on the issue was answered:\n\n${answer}\n\nCarry on with that.` }, 'resume');
   for (const issue of next) await go(issue, s.ready, { resume: false }, 'start');
+  // Fix requests from gh-review: the label comes off the PR first, so a request is taken once.
+  const fixes = fixTargets(await fetchFixQueue(Object.keys(s.repos), s.fix), runList, new Set(running.keys()));
+  for (const { pr, issue } of fixes) {
+    const req = latestFixRequest(await recentComments(pr.repo, pr.number), await viewer());
+    if (dryRun) {
+      log(`would work ${req ? `${req.items.length} fix request item(s)` : 'nothing (no fix request found)'} on ${pr.url}`);
+      continue;
+    }
+    await moveLabel({ url: pr.url, repo: pr.repo }, s.fix, null, all);
+    if (!req) {
+      log(`${pr.url}: labeled ${s.fix} but has no fix request from you, so the label came off`);
+      continue;
+    }
+    // A fix request starts from no agent label, so it gets the working one here rather than in go().
+    await moveLabel(issue, null, s.working, all).catch(() => {});
+    await go(issue, null, { resume: false, fix: req, pr: pr.url, branch: pr.branch, draft: pr.draft }, 'fix');
+  }
   await sweep(s);
 }
 

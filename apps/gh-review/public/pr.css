@@ -696,3 +696,12 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 .fbacts { display: flex; gap: 8px; }
 @media (max-width: 700px) { .fb { grid-template-columns: minmax(0, 1fr); } .fb .fa { align-items: flex-start; } }
 .inote .btn.sm { font-size: 12.5px; padding: 2px 10px; }
+
+/* Comments to fix: others' comments on your own PR, picked for gh-runner. */
+.fixreq { display: flex; flex-direction: column; gap: 10px; }
+.fixreq .frow { border: 1px solid var(--line, #8883); border-radius: 6px; padding: 8px 10px; }
+.fixreq .frow.on { border-color: var(--accent, #4a8df8); }
+.fixreq .frow label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
+.fixreq .frow .md { margin: 6px 0 0 22px; max-height: 12em; overflow: auto; }
+.fixreq .fr-note, .fixreq #fr-note { width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; }
+.fixreq .da { display: flex; gap: 10px; align-items: center; }

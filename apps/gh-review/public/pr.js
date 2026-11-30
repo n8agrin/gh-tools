@@ -48,7 +48,7 @@ const loadComments = () => {
 
 const state = {
   pr: null, error: null, reviews: [], optional: [], extras: new Set(), shown: null, diffIds: {}, starting: false, queue: null,
-  help: false, override: null, runOpen: false, cur: 'brief', reviewed: loadReviewed(), diff: null, diffError: null, showRoutine: false, descOpen: false, split: !!localStorage.getItem('diffSplit'), comments: loadComments(), draft: null, verdict: 'COMMENT', summary: '', back: 'brief', submitError: null, submitting: false, gh: null, drawer: !!localStorage.getItem('runDrawer'), files: {}, mdRendered: localStorage.getItem('mdRendered') !== '', mineList: null, bh: {}, fu: null, filed: loadFiled(), ratings: {},
+  help: false, override: null, runOpen: false, cur: 'brief', reviewed: loadReviewed(), diff: null, diffError: null, showRoutine: false, descOpen: false, split: !!localStorage.getItem('diffSplit'), comments: loadComments(), draft: null, verdict: 'COMMENT', summary: '', back: 'brief', submitError: null, submitting: false, gh: null, drawer: !!localStorage.getItem('runDrawer'), files: {}, mdRendered: localStorage.getItem('mdRendered') !== '', mineList: null, bh: {}, fr: { picked: new Set(), notes: {}, note: '', sending: false, error: null, sent: null }, fu: null, filed: loadFiled(), ratings: {},
 };
 
 // The Narration check, read aloud. With follow along on, the whole-PR narration opens each file as it reaches it.
@@ -976,7 +976,7 @@ function brief(m) {
     help = bsec('help', 'Where you can help', `<div class="help"><p class="${asks.length ? 'stake' : ''}">${t(h.at_stake)}</p>${asks.join('')}</div>`, `<span class="sub">The calls that need your expertise</span>`);
   } else if (legacy && steps.help && steps.help.status !== 'skipped') help = bsec('help', 'Where you can help', stepBody(steps.help));
 
-  const hunt = feedbackSection(m, steps);
+  const hunt = feedbackSection(m, steps) + (pr.mine ? fixSection() : '');
 
   const talk = conversation();
   const convo = talk ? bsec('conversation', 'Conversation', talk, `<span class="sub">From GitHub, read only</span>`) : '';
@@ -1021,6 +1021,58 @@ function brief(m) {
   const read = state.reviewed.has('brief');
   html += `<div class="cta"><button class="btn primary" type="button" id="brief-done">${read ? 'Start the files' : 'Done reading, start the files'}<kbd>space</kbd></button><span>Ticks this off and moves it out of the way. It stays one click away in the list.</span></div>`;
   return html + `</div>`;
+}
+
+// ——— Fix requests: others' comments on your own PR, handed to gh-runner ———
+
+const RUNNER_MARK = '<!-- gh-runner';
+
+// Every comment someone else left: line threads by their first comment, reviews with a body, and people's
+// conversation comments. The runner's own, which carry its mark, are left out.
+function fixCandidates() {
+  const g = state.gh;
+  const author = state.pr?.author;
+  if (!g) return [];
+  const theirs = (c) => c.user !== author && !c.body.includes(RUNNER_MARK) && c.body.trim();
+  const replied = (id) => g.lines.some((x) => x.replyTo === id && x.user === author);
+  return [
+    ...g.lines.filter((c) => !c.replyTo && theirs(c)).map((c) => ({ id: c.id, kind: 'line', author: c.user, body: c.body, path: c.path, line: c.line ?? c.originalLine, url: c.url, at: c.at, replied: replied(c.id) })),
+    ...g.reviews.filter(theirs).map((c) => ({ id: c.id, kind: 'review', author: c.user, body: c.body, url: c.url, at: c.at })),
+    ...g.conversation.filter((c) => !c.bot && theirs(c)).map((c) => ({ id: c.id, kind: 'comment', author: c.user, body: c.body, url: c.url, at: c.at })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+function fixSection() {
+  const items = fixCandidates();
+  const fr = state.fr;
+  if (!items.length && !fr.sent) return '';
+  const row = (c) => {
+    const on = fr.picked.has(c.id);
+    const where = c.kind === 'line' ? `<span class="mono">${esc(c.path)}${c.line ? `:${esc(c.line)}` : ''}</span>` : `<span class="faint">${c.kind === 'review' ? 'review' : 'conversation'}</span>`;
+    return `<div class="frow${on ? ' on' : ''}"><label><input type="checkbox" data-fr="${c.id}" ${on ? 'checked' : ''}> <b>@${esc(c.author)}</b> ${where}${c.replied ? ' <span class="faint">· you replied</span>' : ''} <a class="gl" href="${safe(c.url)}" target="_blank" rel="noreferrer">↗</a></label><div class="md">${markdown(c.body)}</div>${on ? `<input type="text" class="fr-note" data-fr-note="${c.id}" value="${esc(fr.notes[c.id] ?? '')}" placeholder="How to address it (optional; leave empty to let the agent decide)">` : ''}</div>`;
+  };
+  const n = fr.picked.size;
+  const sent = fr.sent ? `<p class="ok">Sent to gh-runner: <a href="${safe(fr.sent)}" target="_blank" rel="noreferrer">your request ↗</a>. It picks it up on its next look and answers each thread.</p>` : '';
+  const body = `${sent}${items.map(row).join('')}<textarea id="fr-note" rows="2" placeholder="Anything else the agent should do (optional)">${esc(fr.note)}</textarea>${fr.error ? `<p class="flag">${esc(fr.error)}</p>` : ''}<span class="da"><button class="btn primary" type="button" id="fr-send" ${fr.sending || (!n && !fr.note.trim()) ? 'disabled' : ''}>${fr.sending ? 'Sending…' : `Send ${n ? `${n} fix${n === 1 ? '' : 'es'}` : 'request'} to the agent`}</button><span class="faint">Posts one comment on this PR and adds the fix label. gh-runner fixes or answers each one.</span></span>`;
+  return bsec('fixreq', 'Comments to fix', `<div class="fixreq">${body}</div>`, `<span class="sub">Pick what gh-runner should act on</span>`);
+}
+
+async function sendFixRequest() {
+  const fr = state.fr;
+  const items = fixCandidates().filter((c) => fr.picked.has(c.id)).map(({ id, kind, author, body, path, line }) => ({ id, kind, author, body, path, line, note: fr.notes[id] ?? '' }));
+  if (!items.length && !fr.note.trim()) return;
+  if (!confirm(`Post a fix request with ${plural(items.length, 'comment')} on this PR for gh-runner? Everyone on the PR sees it.`)) return;
+  fr.sending = true;
+  fr.error = null;
+  render();
+  const res = await post('/api/fixrequest', { url, items, note: fr.note }).catch((e) => ({ error: e.message }));
+  fr.sending = false;
+  if (res.error) fr.error = `Didn't send: ${res.error}`;
+  else {
+    Object.assign(fr, { sent: res.comment, picked: new Set(), notes: {}, note: '' });
+    status('Fix request sent to gh-runner');
+  }
+  render();
 }
 
 // ——— Findings to post from a bug-finding check (your own PRs only) ———
@@ -1645,7 +1697,7 @@ function render() {
   const view = state.cur === 'brief' ? brief(m) : state.cur === 'done' ? doneView(m) : state.cur === 'submit' ? submitView() : fileView(m, state.cur);
   // A redraw while you type keeps the box you were typing in focused, with the cursor where it was.
   const active = document.activeElement?.id;
-  const sel = active && ['draft', 'summary'].includes(active) ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const sel = active && ['draft', 'summary', 'fr-note'].includes(active) ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   // Redraws while a run is going keep your place; a new view starts at the top.
   const top = page.dataset.view === state.cur ? page.scrollTop : 0;
   page.innerHTML = view;
@@ -2099,6 +2151,7 @@ $('#page').addEventListener('click', (e) => {
   }
   if (id === 'submit-review') return submitReview();
   if (id === 'fu-file') return fileFollowUp();
+  if (id === 'fr-send') return sendFixRequest();
   if (id === 'fu-cancel') return (state.fu = null), render();
   const fu = e.target.closest('[data-fu]');
   if (fu) return openFollowUp(Number(fu.dataset.fu));
@@ -2200,6 +2253,16 @@ $('#page').addEventListener('input', (e) => {
   if (e.target.id === 'summary') state.summary = e.target.value;
   if (e.target.id === 'fu-title' && state.fu) state.fu.title = e.target.value;
   if (e.target.id === 'fu-body' && state.fu) state.fu.body = e.target.value;
+  if (e.target.dataset.frNote) state.fr.notes[e.target.dataset.frNote] = e.target.value;
+  if (e.target.id === 'fr-note') {
+    const was = !!state.fr.note.trim();
+    state.fr.note = e.target.value;
+    // The send button only changes when the box goes from empty to not; redrawing on every key would take focus.
+    if (was !== !!state.fr.note.trim() && !state.fr.picked.size) {
+      const b = $('#fr-send');
+      if (b) b.disabled = !state.fr.note.trim();
+    }
+  }
 });
 
 // The run drawer and its button in the bottom bar.
@@ -2235,6 +2298,11 @@ $('#page').addEventListener('change', (e) => {
   if (e.target.classList.contains('narr-rate')) return player.setRate(Number(e.target.value));
   if (e.target.classList.contains('narr-voice')) return player.setVoice(e.target.value);
   if (e.target.classList.contains('narr-follow-box')) return player.setFollow(e.target.checked);
+  if (e.target.dataset.fr) {
+    const id = Number(e.target.dataset.fr);
+    e.target.checked ? state.fr.picked.add(id) : state.fr.picked.delete(id);
+    return render();
+  }
   const bh = e.target.dataset.bh && state.bh[e.target.dataset.bh];
   if (bh) {
     const id = Number(e.target.dataset.id);

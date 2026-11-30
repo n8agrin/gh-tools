@@ -111,10 +111,14 @@ export function matchPosted(findings: Finding[], comments: { id: number; path: s
   });
 }
 
+/** A finding's place, for lists: its file and line, or nothing for one on the PR's conversation. */
+export const where = (f: Pick<Finding, 'path' | 'line'>) => (f.path ? `\`${f.path}${f.line ? `:${f.line}` : ''}\` ` : '');
+
 /** Exported for tests: the message that resumes the agent's own session to work through a review. */
-export function fixPrompt(posted: Posted[], round: number): string {
-  const list = posted.map((f, i) => [`${i + 1}. \`${f.path}:${f.line}\` ${f.title}`, f.body && `   ${f.body.replace(/\n/g, '\n   ')}`, f.fix && `   Suggested fix: ${f.fix}`].filter(Boolean).join('\n'));
-  return `A review of your branch (round ${round}) found ${posted.length} thing${posted.length === 1 ? '' : 's'}. Work through each one:
+export function fixPrompt(posted: Posted[], round: number | string, fixLabel = 'Suggested fix'): string {
+  const list = posted.map((f, i) => [`${i + 1}. ${where(f)}${f.title}`, f.body && `   ${f.body.replace(/\n/g, '\n   ')}`, f.fix && `   ${fixLabel}: ${f.fix}`].filter(Boolean).join('\n'));
+  const lead = typeof round === 'number' ? `A review of your branch (round ${round}) found ${posted.length} thing${posted.length === 1 ? '' : 's'}.` : round;
+  return `${lead} Work through each one:
 
 ${list.join('\n\n')}
 

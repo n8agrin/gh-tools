@@ -15,7 +15,7 @@ You need [Bun](https://bun.sh), the [GitHub CLI](https://cli.github.com) logged 
 ```
 
 - `repos`: where to take issues from, and your clone of each. `base` sets the branch work starts from (default `main`).
-- `ready`, `working`, `blocked`: the labels, defaulting to `agent:ready`, `agent:working` and `agent:blocked`. Keep them the same as gh-review's `agent` config.
+- `ready`, `working`, `blocked`, `fix`: the labels, defaulting to `agent:ready`, `agent:working`, `agent:blocked` and `agent:fix`. Keep them the same as gh-review's `agent` config.
 - `cap`: how many issues may be working or blocked at once (default 5). Blocked ones count, since each still waits on you.
 - `pollSeconds`: how often it looks (default 60).
 - Per repo, `prompt` is the prompt file the agent gets (default `prompts/fix.md`; `prompts/deep-fix.md` runs `/nate-deep-fix-issue` then `/humanize`), and `worktree` is how to make the worktree, run in your checkout with `{path}`, `{branch}` and `{base}` filled in. For omni: `["bin/worktree-new.mts", "{path}", "origin/{base}", "-b", "{branch}"]`.
@@ -63,6 +63,17 @@ After review, the runner takes the PR out of draft (omni's CI skips drafts, and 
 An issue with a bug label is a bug; anything else is a change. `bun run runner:plan` says which each one is. A bug's agent gets extra rules after your prompt: reproduce it, commit a test that fails because of it, then fix it, and hand back both runs. The PR description shows the failing output and the passing output under "Red, then green".
 
 A bug isn't done without that proof. The runner checks that the test file it names is one the branch changed, and otherwise stops the run as blocked with the reason, so you can reply and have it finish the job. A bug no test can show passes with a one-line reason instead, shown in the PR as "No failing test".
+
+### Fix requests from gh-review
+
+On your own PR in gh-review, **Comments to fix** lists everyone else's comments: line threads, reviews and conversation comments. Tick the ones you want acted on, optionally say how for each, add anything else in the box under them, and send. gh-review posts one comment on the PR listing them (with the request as hidden JSON) and adds the `fix` label (default `agent:fix`).
+
+The runner looks for your open PRs with that label on every pass. It takes the label off, reads your newest fix request, and puts the agent to work:
+
+- On a PR the runner opened, it goes back to that run's worktree and Claude session, so the agent remembers the work.
+- On a PR you wrote, it checks the PR's branch out into a new worktree and starts a fresh session there.
+
+The agent fixes or declines each item. The runner pushes, answers each line thread on its thread, puts the rest in one PR comment, then waits on CI as usual (only for a PR that's out of draft). Fork PRs are skipped, since the runner can't push to them.
 
 ### Answering and restarts
 

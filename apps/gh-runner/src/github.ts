@@ -85,10 +85,13 @@ async function ensureLabels(repo: string, labels: string[]) {
   made.add(repo);
 }
 
-/** Swaps one agent label for another on an issue. */
+/** `gh pr` for a PR URL, `gh issue` otherwise: a fix request's run lives on a PR, not an issue. */
+const kindOfUrl = (url: string) => (/\/pull\/\d+$/.test(url) ? 'pr' : 'issue');
+
+/** Swaps one agent label for another on an issue or PR. */
 export async function moveLabel(issue: Pick<Issue, 'url' | 'repo'>, from: string | null, to: string | null, all: string[]) {
   await ensureLabels(issue.repo, all);
-  const args = ['issue', 'edit', issue.url];
+  const args = [kindOfUrl(issue.url), 'edit', issue.url];
   if (from) args.push('--remove-label', from);
   if (to) args.push('--add-label', to);
   await gh(args);
@@ -96,7 +99,7 @@ export async function moveLabel(issue: Pick<Issue, 'url' | 'repo'>, from: string
 
 /** Comments on an issue, with the runner's mark at the end so the first line stays readable on Today. */
 export async function comment(url: string, body: string) {
-  await gh(['issue', 'comment', url, '--body-file', '-'], `${body.trim()}\n\n${MARK}\n`);
+  await gh([kindOfUrl(url), 'comment', url, '--body-file', '-'], `${body.trim()}\n\n${MARK}\n`);
 }
 
 /** Opens a draft PR for a branch already pushed, and returns its URL. */
@@ -219,5 +222,40 @@ export async function checkRuns(repo: string, sha: string): Promise<{ name: stri
 
 /** Takes a PR out of draft, which is what starts CI on repos that skip drafts. */
 export async function markReady(url: string) {
-  await gh(['pr', 'ready', url]);
+  await gh(['pr', 'ready', url]).catch((e) => {
+    if (!/already .*ready|not a draft/i.test(e.message)) throw e;
+  });
+}
+
+/** One of your open PRs waiting on a fix request. */
+export interface FixPR {
+  url: string;
+  repo: string;
+  number: number;
+  title: string;
+  branch: string;
+  draft: boolean;
+  /** A PR from a fork: the runner can't push to its branch, so it never picks one up. */
+  fork: boolean;
+}
+
+const FIX_SEARCH = `
+query($q: String!) {
+  search(type: ISSUE, query: $q, first: 20) {
+    nodes { ... on PullRequest { url number title isDraft headRefName isCrossRepository repository { nameWithOwner } } }
+  }
+}`;
+
+/** Your open PRs in these repos that carry the fix label, which gh-review adds with a fix request. */
+export async function fetchFixQueue(repos: string[], label: string): Promise<FixPR[]> {
+  if (process.env.GH_RUNNER_FIXTURE) return [];
+  const q = `is:pr is:open archived:false author:@me ${repos.map((r) => `repo:${r}`).join(' ')} label:"${label}"`;
+  const nodes = JSON.parse(await gh(['api', 'graphql', '-f', `query=${FIX_SEARCH}`, '-f', `q=${q}`])).data.search.nodes ?? [];
+  return nodes.filter((n: any) => n?.number).map((n: any) => ({ url: n.url, repo: n.repository.nameWithOwner, number: n.number, title: n.title, branch: n.headRefName, draft: n.isDraft, fork: n.isCrossRepository }));
+}
+
+/** The newest conversation comments on an issue or PR, oldest first. */
+export async function recentComments(repo: string, number: number): Promise<{ author: string; body: string; at: string }[]> {
+  const list: any[] = JSON.parse(await gh(['api', `repos/${repo}/issues/${number}/comments?per_page=100&sort=created&direction=desc`]));
+  return list.map((c) => ({ author: c.user?.login ?? 'ghost', body: c.body ?? '', at: c.created_at })).reverse();
 }
