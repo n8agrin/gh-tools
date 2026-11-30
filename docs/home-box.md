@@ -7,6 +7,7 @@ gh-review and gh-runner can live on a machine that stays on, so your laptop can 
 - [Bun](https://bun.sh), the [GitHub CLI](https://cli.github.com) logged in as you (`gh auth status`), and Claude Code logged in (`claude -p hi` answers).
 - This repo, with `bun install` run at its root.
 - A clone of each repo you review or hand to the agent, plus `~/.gh-review/config.json` and `~/.gh-runner/config.json` pointing at them. Copy both files from your laptop and fix the paths.
+- Each repo's own toolchain on the `PATH` the runner starts with. For omni that's the Node in its `.nvmrc` (`nvm alias default <version>`) with `corepack enable` run once under it, or its worktree script fails on `.mts` or a missing `yarn`.
 - Any tokens your repos' own tooling needs, such as a `DEPOT_TOKEN`. Services don't read your shell profile, so put them in the `env` block of `~/.claude/settings.json`, where Claude's commands pick them up.
 
 ## Start the services

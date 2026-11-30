@@ -33,7 +33,9 @@ function makeWorktree(s: Settings, issue: Issue, branch: string, path: string): 
   return next;
 }
 
-async function addWorktree(s: Settings, issue: Issue, branch: string, path: string) {
+/** Exported for tests. A failed setup (the repo's own worktree script can stop after `git worktree add`, before
+ * installing) leaves nothing behind: a retry skips an existing folder, so it would start in a half-made one. */
+export async function addWorktree(s: Pick<Settings, 'repos'>, issue: Pick<Issue, 'repo'>, branch: string, path: string) {
   if (existsSync(path)) return;
   const repo = s.repos[issue.repo];
   mkdirSync(join(HOME, 'worktrees'), { recursive: true });
@@ -41,7 +43,13 @@ async function addWorktree(s: Settings, issue: Issue, branch: string, path: stri
   // A branch left from an earlier run (its worktree removed after the PR closed) is checked out again, not made anew.
   const had = await run(['git', 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.checkout).then(() => true, () => false);
   const cmd = had ? ['git', 'worktree', 'add', path, branch] : repo.worktree ? repo.worktree.map((a) => fill(a, { path, branch, base: repo.base })) : ['git', 'worktree', 'add', '-b', branch, path, `origin/${repo.base}`];
-  await run(cmd, repo.checkout);
+  await run(cmd, repo.checkout).catch(async (e) => {
+    await run(['git', 'worktree', 'remove', '--force', path], repo.checkout).catch(() => rmSync(path, { recursive: true, force: true }));
+    await run(['git', 'worktree', 'prune'], repo.checkout).catch(() => {});
+    // A branch this attempt made goes too, or the retry would take the plain `git worktree add` path and skip the repo's setup.
+    if (!had) await run(['git', 'branch', '-D', branch], repo.checkout).catch(() => {});
+    throw e;
+  });
 }
 
 /** Removes a finished run's worktree once its PR has merged or closed. Plain `git worktree remove`
