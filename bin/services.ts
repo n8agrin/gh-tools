@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Keeps gh-review and gh-runner running on a machine that stays on (docs/home-box.md).
+// Keeps gh-review running on a machine that stays on (docs/home-box.md).
 //   bun bin/services.ts install     write a service for each app and start it
 //   bun bin/services.ts uninstall   stop and remove them
 //   bun bin/services.ts print       show what install would write, and change nothing
@@ -70,7 +70,7 @@ WantedBy=default.target
 
 export function services(root: string, env = process.env, home = homedir()): Service[] {
   const bun = process.execPath;
-  return ['gh-review', 'gh-runner'].map((name) => ({ name, cwd: join(root, 'apps', name), bun, path: env.PATH ?? '', home, log: join(home, `.${name}`, 'service.log') }));
+  return ['gh-review'].map((name) => ({ name, cwd: join(root, 'apps', name), bun, path: env.PATH ?? '', home, log: join(home, `.${name}`, 'service.log') }));
 }
 
 const file = (s: Service, mac: boolean, home: string) => (mac ? join(home, 'Library', 'LaunchAgents', `${label(s)}.plist`) : join(home, '.config', 'systemd', 'user', `${s.name}.service`));

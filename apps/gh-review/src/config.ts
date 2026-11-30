@@ -67,27 +67,6 @@ export interface Local {
   start: string[];
 }
 
-/** Labels that hand issues to an agent runner, and how many it may work at once. */
-export interface Agent {
-  /** Repos whose issues assigned to you show as Ready to start. */
-  repos: string[];
-  /** Start adds this label; the runner picks the issue up from it. Default agent:ready. */
-  ready?: string;
-  /** The runner's label while it works. Default agent:working. */
-  working?: string;
-  /** The runner's label when it's waiting on an answer from you. Default agent:blocked. */
-  blocked?: string;
-  /** The label a fix request puts on your PR for the runner to pick up. Default agent:fix. */
-  fix?: string;
-  /** How many issues may be queued or in flight at once. Start refuses past it. Default 5. */
-  cap?: number;
-  /** Where gh-runner keeps its run status files. Default ~/.gh-runner/runs. */
-  runs?: string;
-}
-
-/** The agent labels with their defaults filled in. */
-export const agentLabels = (a: Agent) => ({ ready: a.ready ?? 'agent:ready', working: a.working ?? 'agent:working', blocked: a.blocked ?? 'agent:blocked', fix: a.fix ?? 'agent:fix', cap: a.cap ?? 5, runs: expand(a.runs ?? '~/.gh-runner/runs') });
-
 export interface Config {
   /** Where your clone of each repo lives, like {"owner/repo": "~/src/repo"}. Reviews and chats check out worktrees from it. */
   checkouts: Record<string, string>;
@@ -110,8 +89,6 @@ export interface Config {
   sessions?: Record<string, Session>;
   /** Run locally per repo, like {"owner/repo": {"dir": "~/src/repo-local", "start": ["bin/dev"]}}. One PR at a time. */
   local?: Record<string, Local>;
-  /** Issues you hand to an agent from Today. */
-  agent?: Agent;
   /** Review each new request as it arrives, like {"perDay": 20, "atOnce": 2}. Off without it. */
   auto?: Auto;
 }

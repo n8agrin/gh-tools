@@ -7,7 +7,6 @@ test('one service per app, each with the installing shell\'s PATH', () => {
   const all = services('/repo', { PATH: '/a:/b' }, '/home/me');
   expect(all.map((x) => [x.name, x.cwd, x.path, x.log])).toEqual([
     ['gh-review', '/repo/apps/gh-review', '/a:/b', '/home/me/.gh-review/service.log'],
-    ['gh-runner', '/repo/apps/gh-runner', '/a:/b', '/home/me/.gh-runner/service.log'],
   ]);
 });
 
