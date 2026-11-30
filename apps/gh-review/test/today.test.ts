@@ -55,10 +55,10 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
   const mine = [pr(1), pr(2), pr(3), pr(4, { updatedAt: '2026-11-01T00:00:00Z' }), pr(5), pr(6), pr(7), pr(8)];
   const stages: Record<string, Stage> = {
     [mine[0].url]: stage('blocked', { next: 'unblock' }),
-    [mine[1].url]: stage('fix', { next: 'findings', findings: 2 }),
+    [mine[1].url]: stage('blocked', { next: 'unblock' }),
     [mine[2].url]: stage('ship', { next: 'merge' }),
     [mine[3].url]: stage('ship', { next: 'merge' }),
-    [mine[4].url]: stage('undraft', { next: 'undraft' }),
+    [mine[4].url]: stage('waiting'),
     [mine[5].url]: stage('waiting'),
     [mine[6].url]: stage('hunt', { next: 'hunt' }),
     [mine[7].url]: stage('ship', { next: 'merge' }),
@@ -66,10 +66,10 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
   // 8 is marked done on its current head, so it stays off until a new commit lands.
   const t = buildToday(input({ mine, stages, mineDone: { [mine[7].url]: { headSha: 'sha8' } } }));
   const move = t.bands[1].rows;
-  expect(urls(move)).toEqual([4, 3, 5, 2, 1]);
-  expect(move.map((r) => r.tag)).toEqual(['SHIP', 'SHIP', 'UNDRAFT', 'FINDINGS', 'BLOCKED']);
-  expect(move[3]).toMatchObject({ next: 'findings', findings: 2, mine: true });
-  expect(t.counts).toEqual({ waiting: 1, hunt: 1, hidden: 1, teamMentions: 0 });
+  expect(urls(move)).toEqual([4, 3, 1, 2]);
+  expect(move.map((r) => r.tag)).toEqual(['SHIP', 'SHIP', 'BLOCKED', 'BLOCKED']);
+  expect(move[2]).toMatchObject({ next: 'unblock', mine: true });
+  expect(t.counts).toEqual({ waiting: 2, hunt: 1, hidden: 1, teamMentions: 0 });
 });
 
 test('mentions come oldest first, and a mention on a PR already above gets no second row', async () => {

@@ -53,8 +53,6 @@ const PRIMARY = {
   brief: ['Open brief', '↵', (r) => openPage(r)],
   approve: ['Approve', 'A', (r) => approve(r)],
   merge: ['Merge on GitHub', '↵', (r) => openGitHub(r)],
-  undraft: ['Mark ready on GitHub', '↵', (r) => openGitHub(r)],
-  findings: ['See the findings', '↵', (r) => openPage(r)],
   unblock: ['Open on GitHub', '↵', (r) => openGitHub(r)],
   thread: ['Open thread', '↵', (r) => openThread(r)],
   answer: ['Answer on GitHub', '↵', (r) => openGitHub(r)],
@@ -99,8 +97,8 @@ function extras(r) {
   if (r.next === 'start') return '<button class="btn" type="button" data-do="github">GitHub <kbd>o</kbd></button>';
   if (isIssue(r)) return '';
   const out = [boxButtons(r), localButtons(r)];
-  if (!['brief', 'findings'].includes(r.next)) out.push('<button class="btn" type="button" data-do="page">PR page <kbd>p</kbd></button>');
-  if (!['merge', 'undraft', 'unblock'].includes(r.next)) out.push('<button class="btn" type="button" data-do="github">GitHub <kbd>o</kbd></button>');
+  if (r.next !== 'brief') out.push('<button class="btn" type="button" data-do="page">PR page <kbd>p</kbd></button>');
+  if (!['merge', 'unblock'].includes(r.next)) out.push('<button class="btn" type="button" data-do="github">GitHub <kbd>o</kbd></button>');
   out.push('<button class="btn" type="button" data-do="aside">Set aside <kbd>x</kbd></button>');
   return out.join('');
 }

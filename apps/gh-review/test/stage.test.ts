@@ -21,23 +21,22 @@ test('blocked beats everything: red CI, a conflict, or changes requested', () =>
 test('approved and open means ship, even with findings or no bug pass', () => {
   expect(stageOf(pr({ reviewDecision: 'APPROVED' }), ev())).toMatchObject({ key: 'ship', next: 'merge' });
   expect(stageOf(pr({ reviewDecision: 'APPROVED' }), ev({ passOnHead: true, findings: 2 })).key).toBe('ship');
-  // An approved draft still has to be undrafted first.
-  expect(stageOf(pr({ isDraft: true, reviewDecision: 'APPROVED' }), clean).key).toBe('undraft');
+  // An approved draft still has to be undrafted, so it waits.
+  expect(stageOf(pr({ isDraft: true, reviewDecision: 'APPROVED' }), clean).key).toBe('waiting');
 });
 
-test('open findings from a pass on this head mean fix', () => {
+test('findings from a pass on this head ride on the card; the PR still waits', () => {
   const s = stageOf(pr({ isDraft: true }), ev({ passOnHead: true, findings: 3 }));
-  expect(s).toMatchObject({ key: 'fix', next: 'findings', findings: 3 });
-  expect(s.why).toBe('3 findings open from the last bug pass on this head.');
+  expect(s).toMatchObject({ key: 'waiting', next: 'nudge', findings: 3 });
+  expect(s.why).toBe('Draft, CI green. 3 findings from the bug pass on this head.');
   // Findings from an older head don't count against the new one.
   expect(stageOf(pr({ isDraft: true }), ev({ passBefore: true, findings: 3 })).findings).toBe(0);
 });
 
-test('a clean draft with green CI is ready to undraft; the reviewed label counts as a pass', () => {
-  expect(stageOf(pr({ isDraft: true }), clean)).toMatchObject({ key: 'undraft', next: 'undraft' });
-  expect(stageOf(pr({ isDraft: true }), ev({ labelled: true })).key).toBe('undraft');
-  expect(stageOf(pr({ isDraft: true, ci: null }), clean).why).toContain('no CI');
-  expect(stageOf(pr({ isDraft: true, ci: 'pending' }), clean).key).toBe('waiting');
+test('a draft with a pass waits, whatever CI says; the reviewed label counts as a pass', () => {
+  expect(stageOf(pr({ isDraft: true }), clean)).toMatchObject({ key: 'waiting', why: 'Draft, CI green.' });
+  expect(stageOf(pr({ isDraft: true }), ev({ labelled: true })).key).toBe('waiting');
+  expect(stageOf(pr({ isDraft: true, ci: 'pending' }), clean).why).toBe('Draft, CI still running.');
 });
 
 test('no pass on the current head means hunt, and says when the pass is stale', () => {
@@ -49,7 +48,7 @@ test('no pass on the current head means hunt, and says when the pass is stale', 
 
 test('a clean open PR waits on its reviewers, or on someone being asked', () => {
   expect(stageOf(pr({ waitingOn: ['@sam', 'frontend'] }), clean)).toMatchObject({ key: 'waiting', next: 'nudge', why: 'Waiting on @sam, frontend.' });
-  expect(stageOf(pr(), clean).why).toBe('Bug pass clean, nobody asked to review it yet.');
+  expect(stageOf(pr(), clean).why).toBe('Bug pass done, nobody asked to review it yet.');
 });
 
 test('evidence comes from the newest finished findings step on the current head', () => {

@@ -4,16 +4,14 @@
 import { openLink } from './open.js';
 import { findStacks } from './stacks.js';
 
-// Left to right in the order a PR moves. Blocked sits at the end: it's off the line until it's sorted.
+// Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
 const STAGES = [
   ['hunt', 'Hunt', 'no bug pass on the current head'],
-  ['fix', 'Fix findings', 'a bug pass ran, findings still open'],
-  ['undraft', 'Undraft', 'bug pass on this head, CI green, still a draft'],
-  ['waiting', 'Waiting', 'on someone else'],
-  ['ship', 'Ship', 'approved, CI green, nothing in the way'],
+  ['waiting', 'Waiting', 'bug pass done, on reviewers, CI or a draft'],
   ['blocked', 'Blocked', 'red CI, a conflict, or changes requested'],
+  ['ship', 'Ship', 'approved, CI green, nothing in the way'],
 ];
-const NEEDS_YOU = ['ship', 'undraft', 'fix', 'blocked'];
+const NEEDS_YOU = ['blocked', 'ship'];
 const SHOW = 8;
 
 const state = {
@@ -101,19 +99,16 @@ function note(p) {
   if (run) return { busy: true, text: `${run.label.replace(/\?$/, '').toLowerCase()} running` };
   const s = stageOf(p);
   const bits = [];
-  if (s.key === 'fix') bits.push(plural(s.findings, 'finding'));
-  else if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : 'changes requested');
+  if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : 'changes requested');
   else if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
-  else if (s.key === 'waiting') bits.push(p.waitingOn.length ? `on ${p.waitingOn.join(', ')}` : p.isDraft ? 'on CI' : 'nobody asked');
+  else if (s.key === 'waiting') bits.push(p.waitingOn.length ? `on ${p.waitingOn.join(', ')}` : p.isDraft ? 'draft' : 'nobody asked');
   else if (s.key === 'ship') bits.push('approved');
-  else if (s.key === 'undraft') bits.push('bug pass clean');
+  if (s.findings) bits.push(plural(s.findings, 'finding'));
   return { busy: false, text: bits.join(' · ') };
 }
 
 const PRIMARY = {
   merge: ['Merge on GitHub', 'o', () => openGitHub()],
-  undraft: ['Undraft on GitHub', 'o', () => openGitHub()],
-  findings: ['See the findings', '↵', () => openPage()],
   unblock: ['Open on GitHub', 'o', () => openGitHub()],
   hunt: ['Run review', '⇧R', () => review()],
   nudge: ['Ask on GitHub', 'o', () => openGitHub()],
@@ -129,7 +124,7 @@ function card(p, stack) {
     ? `<div class="why">${esc(s.why)}</div>
        <div class="acts">
          <button data-do="primary" class="primary">${esc(primary[0])}<kbd>${esc(primary[1])}</kbd></button>
-         <div class="row2">${primary[2] !== PRIMARY.findings[2] ? '<button data-do="page">PR page <kbd>↵</kbd></button>' : ''}${s.next !== 'hunt' ? '<button data-do="review">Review <kbd>⇧R</kbd></button>' : ''}<button data-do="aside">Aside <kbd>x</kbd></button>${primary[1] !== 'o' ? '<button data-do="github">GitHub <kbd>o</kbd></button>' : ''}</div>
+         <div class="row2"><button data-do="page">PR page <kbd>↵</kbd></button>${s.next !== 'hunt' ? '<button data-do="review">Review <kbd>⇧R</kbd></button>' : ''}<button data-do="aside">Aside <kbd>x</kbd></button>${primary[1] !== 'o' ? '<button data-do="github">GitHub <kbd>o</kbd></button>' : ''}</div>
        </div>`
     : '';
   return `<div class="card${p.isDraft ? ' draft' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
@@ -188,7 +183,7 @@ const KEYS = [
   [['l', '→'], 'Next column'],
   [['h', '←'], 'Previous column'],
   [['↵'], 'Open the PR page (a click selects, a second click opens)'],
-  [['o'], 'Open the PR on GitHub, which is where merge and undraft happen'],
+  [['o'], 'Open the PR on GitHub, which is where merging happens'],
   [['⇧R'], 'Run review on the PR'],
   [['x'], 'Set the PR aside until it changes'],
   [['u'], 'Undo the last set aside'],

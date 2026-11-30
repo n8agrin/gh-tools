@@ -7,7 +7,7 @@ import type { AgentRun } from './runner';
 import type { Stage } from './stage';
 
 /** What a row's main button does. The page maps each one to a click or a key. */
-export type Next = 'brief' | 'approve' | 'merge' | 'undraft' | 'findings' | 'unblock' | 'thread' | 'answer' | 'start';
+export type Next = 'brief' | 'approve' | 'merge' | 'unblock' | 'thread' | 'answer' | 'start';
 
 export interface TodayRow {
   url: string;
@@ -74,9 +74,7 @@ export interface TodayInput {
 /** Your own PRs that need you, in the order to take them: the closest to landing first. */
 const MOVE: Record<string, { tag: string; order: number }> = {
   ship: { tag: 'SHIP', order: 0 },
-  undraft: { tag: 'UNDRAFT', order: 1 },
-  fix: { tag: 'FINDINGS', order: 2 },
-  blocked: { tag: 'BLOCKED', order: 3 },
+  blocked: { tag: 'BLOCKED', order: 1 },
 };
 
 /** What the brief says about a review request, if it was written for the PR's current head. */
