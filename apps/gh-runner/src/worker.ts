@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, type Settings } from './config';
-import { comment, editBody, moveLabel, openDraft, setStatus, type Issue } from './github';
+import { comment, editBody, moveLabel, openDraft, postReview, prComment, replyTo, reviewComments, setStatus, type Issue, MARK } from './github';
+import { diffLines, fixPrompt, matchPosted, parseReplies, parseReview, replyText, REVIEW_INSTRUCTIONS, reviewPayload, type Posted } from './review';
 import { encodeResult, parseResult, RESULT_INSTRUCTIONS, type Result } from './result';
 import { BUG_RULES, kindOf, proofProblem } from './route';
 import { loadRun, runDir, runKey, saveRun, type Run } from './runs';
@@ -72,14 +73,14 @@ export async function projectStatus(s: Pick<Settings, 'projectStatus'>, issue: P
 }
 
 /** The claude command for a run, with the runner's own guard rails: it never pushes or opens PRs itself. */
-export function claudeArgs(s: Settings, prompt: string, sessionId: string, resume = false): string[] {
+export function claudeArgs(s: Settings, prompt: string, sessionId: string, resume = false, deny: string[] = []): string[] {
   return [
     'claude', '-p', prompt,
     resume ? '--resume' : '--session-id', sessionId,
     ...(s.model ? ['--model', s.model] : []),
     '--permission-mode', s.permissionMode,
     '--output-format', 'stream-json', '--verbose',
-    '--disallowedTools', 'Bash(git push:*)', 'Bash(gh pr create:*)', 'Bash(gh pr merge:*)',
+    '--disallowedTools', 'Bash(git push:*)', 'Bash(gh pr create:*)', 'Bash(gh pr merge:*)', ...deny,
   ];
 }
 
@@ -113,6 +114,8 @@ async function runClaude(s: Settings, args: string[], cwd: string, dir: string, 
 /** What a done run left for you: its assumptions, the review findings it skipped, and what it couldn't verify. */
 function leftovers(r: Result): string[] {
   const lines: string[] = [];
+  const v = r.review;
+  if (v) lines.push('', `**Review:** ${v.rounds ? `${v.rounds} round${v.rounds === 1 ? '' : 's'}, ${v.found} found, ${v.fixed} fixed, ${v.declined} declined` : 'clean on the first pass'}${v.stopped ? `. Stopped early: ${v.stopped}` : ''}.`);
   const section = (title: string, items: string[] | undefined) => items?.length && lines.push('', `**${title}**`, ...items.map((x) => `- ${x}`));
   section('Assumptions', r.assumptions);
   section('Findings left', r.skipped?.map((f) => `${f.finding}: ${f.reason}`));
@@ -207,21 +210,91 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
           log(`${tag}: draft PR ${pr}`);
         }
       }).catch((e) => log(`${tag}: push failed, ${(e as Error).message}`)));
+    /** Fails the run if claude left no result file, and otherwise returns what it wrote. */
+    const readOut = async (code: number, quiet: boolean): Promise<unknown> => {
+      if (quiet) throw new Error(`no output for ${s.silenceMinutes} minutes, so it was stopped`);
+      const file = join(dir, 'result.json');
+      if (!existsSync(file)) {
+        const err = (await Bun.file(join(dir, 'stderr.log')).text().catch(() => '')).trim().split('\n').pop();
+        throw new Error(code === 0 ? 'it finished without writing a result' : `claude exited ${code}${err ? ` (${err.slice(0, 200)})` : ''}`);
+      }
+      return Bun.file(file).json();
+    };
+    /**
+     * The Review and Fix stations: a fresh session reviews the branch, the runner posts what it finds inline, and the
+     * agent's own session fixes or declines each finding before the runner answers every thread. Repeats until a review
+     * comes back clean or the rounds run out. A failure here stops the loop but never the run: the PR is already up.
+     */
+    const reviewAndFix = async (done: Result): Promise<Result> => {
+      const repo = s.repos[issue.repo];
+      const stats = { rounds: 0, found: 0, fixed: 0, declined: 0 } as NonNullable<Result['review']>;
+      let out = done;
+      try {
+        for (let round = 1; round <= s.reviewRounds; round++) {
+          r = saveRun({ ...r, note: `Reviewing, round ${round}.` });
+          log(`${tag}: reviewing, round ${round}`);
+          const vars = { url: issue.url, repo: issue.repo, number: issue.number, pr: r.pr!, branch, base: repo.base };
+          const prompt = `${fill(await Bun.file(repo.review!).text(), vars)}${REVIEW_INSTRUCTIONS}`;
+          // A reviewer reads; it never changes the branch it reviews.
+          const ran = await runClaude(s, claudeArgs(s, prompt, crypto.randomUUID(), false, ['Edit', 'NotebookEdit', 'Bash(git commit:*)', 'Bash(git reset:*)', 'Bash(git checkout:*)', 'Bash(git switch:*)']), r.worktree, dir, () => {});
+          const { findings, verdict, reviewId } = parseReview(await readOut(ran.code, ran.quiet));
+          await run(['git', 'checkout', '--', '.'], r.worktree).catch(() => {});
+          if (!findings.length) {
+            log(`${tag}: review round ${round} is clean`);
+            break;
+          }
+          stats.rounds = round;
+          stats.found += findings.length;
+          let posted: Posted[];
+          if (reviewId) {
+            posted = matchPosted(findings, await reviewComments(r.pr!, reviewId));
+            log(`${tag}: the reviewer posted ${findings.length} finding${findings.length === 1 ? '' : 's'}, fixing`);
+          } else {
+            const sha = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
+            const diff = await run(['git', 'diff', `origin/${repo.base}...HEAD`], r.worktree);
+            const payload = reviewPayload(findings, diffLines(diff), round, MARK, verdict);
+            const ids = await postReview(r.pr!, sha, payload.body, payload.comments);
+            posted = [...payload.inline.map((f, i) => ({ ...f, commentId: ids[i] || null })), ...payload.outside.map((f) => ({ ...f, commentId: null }))];
+            log(`${tag}: posted ${findings.length} finding${findings.length === 1 ? '' : 's'}, fixing`);
+          }
+
+          r = saveRun({ ...r, note: `Fixing review round ${round}.` });
+          const fixed = await runClaude(s, claudeArgs(s, `${fixPrompt(posted, round)}\n${RESULT_INSTRUCTIONS}`, r.sessionId, true), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid })));
+          await push();
+          const raw = await readOut(fixed.code, fixed.quiet);
+          const next = parseResult(raw);
+          if (next.status === 'blocked') return { ...next, review: stats };
+          out = { ...out, ...next, tests: next.tests ?? out.tests, proof: next.proof ?? out.proof, noTest: next.noTest ?? out.noTest };
+          const head = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
+          const replies = parseReplies(raw, posted.length);
+          const elsewhere: string[] = [];
+          for (const reply of replies) {
+            reply.outcome === 'fixed' ? stats.fixed++ : stats.declined++;
+            const f = posted[reply.n - 1];
+            if (f.commentId) await replyTo(r.pr!, f.commentId, replyText(reply, head, MARK));
+            else elsewhere.push(`- \`${f.path}:${f.line}\` ${f.title}: ${replyText(reply, head, '').trim()}`);
+          }
+          const unanswered = posted.filter((_, i) => !replies.some((x) => x.n === i + 1));
+          if (unanswered.length) elsewhere.push(...unanswered.map((f) => `- \`${f.path}:${f.line}\` ${f.title}: no answer from the agent.`));
+          if (elsewhere.length) await prComment(r.pr!, [`Answers to review round ${round}:`, '', ...elsewhere].join('\n'));
+        }
+      } catch (e) {
+        stats.stopped = (e as Error).message;
+        log(`${tag}: review stopped, ${stats.stopped}`);
+        await push();
+      }
+      return { ...out, review: stats };
+    };
     const timer = setInterval(push, 60_000);
     const { code, quiet } = await runClaude(s, claudeArgs(s, prompt, r.sessionId, resume), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid, note: 'Working.' }))).finally(() => clearInterval(timer));
     await push();
-    if (quiet) throw new Error(`no output for ${s.silenceMinutes} minutes, so it was stopped`);
-    const file = join(dir, 'result.json');
-    if (!existsSync(file)) {
-      const err = (await Bun.file(join(dir, 'stderr.log')).text().catch(() => '')).trim().split('\n').pop();
-      throw new Error(code === 0 ? 'it finished without writing a result' : `claude exited ${code}${err ? ` (${err.slice(0, 200)})` : ''}`);
-    }
-    const result = parseResult(await Bun.file(file).json());
+    let result = parseResult(await readOut(code, quiet));
     if (r.kind === 'bug' && result.status === 'done') {
       const changed = (await run(['git', 'diff', '--name-only', `origin/${s.repos[issue.repo].base}...HEAD`], r.worktree)).split('\n').filter(Boolean);
       const problem = proofProblem(result, changed);
       if (problem) throw new Error(`it called the bug fixed without showing it: ${problem}`);
     }
+    if (r.pr && result.status === 'done' && s.repos[issue.repo].review) result = await reviewAndFix(result);
     if (r.pr && result.status === 'done') await editBody(r.pr, prBody(issue, result));
     await comment(issue.url, resultComment(result, branch, r.pr));
     await moveLabel(issue, s.working, result.status === 'blocked' ? s.blocked : null, all);

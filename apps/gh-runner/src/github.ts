@@ -172,3 +172,40 @@ export async function setStatus(url: string, want: string): Promise<string[]> {
   }
   return moves.map((m) => `${m.title}: ${m.name}`);
 }
+
+const prParts = (url: string) => {
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  if (!m) throw new Error(`not a PR URL: ${url}`);
+  return { repo: m[1], number: m[2] };
+};
+
+/** Posts one COMMENT review on a PR at `sha`, and returns the ids of its inline comments in the order given. */
+export async function postReview(url: string, sha: string, body: string, comments: { path: string; line: number; side: string; body: string }[]): Promise<number[]> {
+  const { repo, number } = prParts(url);
+  const review = JSON.parse(await gh(['api', '-X', 'POST', `repos/${repo}/pulls/${number}/reviews`, '--input', '-'], JSON.stringify({ commit_id: sha, event: 'COMMENT', body, comments })));
+  if (!comments.length) return [];
+  const made: { id: number; path: string; line: number | null; original_line: number | null; body: string }[] = JSON.parse(await gh(['api', `repos/${repo}/pulls/${number}/reviews/${review.id}/comments?per_page=100`]));
+  const left = [...made];
+  return comments.map((c) => {
+    const i = left.findIndex((m) => m.path === c.path && (m.line ?? m.original_line) === c.line && m.body === c.body);
+    return i < 0 ? 0 : left.splice(i, 1)[0].id;
+  });
+}
+
+/** Answers an inline review comment on its own thread. */
+export async function replyTo(url: string, commentId: number, body: string) {
+  const { repo, number } = prParts(url);
+  await gh(['api', '-X', 'POST', `repos/${repo}/pulls/${number}/comments/${commentId}/replies`, '-f', `body=${body}`]);
+}
+
+/** Comments on a PR's conversation, with the runner's mark. */
+export async function prComment(url: string, body: string) {
+  await gh(['pr', 'comment', url, '--body-file', '-'], `${body.trim()}\n\n${MARK}\n`);
+}
+
+/** The inline comments of one review on a PR. */
+export async function reviewComments(url: string, reviewId: number): Promise<{ id: number; path: string; line: number | null }[]> {
+  const { repo, number } = prParts(url);
+  const made: any[] = JSON.parse(await gh(['api', `repos/${repo}/pulls/${number}/reviews/${reviewId}/comments?per_page=100`]));
+  return made.map((c) => ({ id: c.id, path: c.path, line: c.line ?? c.original_line ?? null }));
+}

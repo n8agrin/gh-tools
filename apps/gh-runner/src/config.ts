@@ -24,6 +24,9 @@ export interface Repo {
   prompt?: string;
   /** Labels that mark an issue as a bug, which then has to go red then green. Default ["bug"]. */
   bugLabels?: string[];
+  /** The prompt a fresh Claude session reviews a done branch with, before the agent fixes what it finds. Relative
+   * paths are from this app's folder. false skips review. Default prompts/review.md. */
+  review?: string | false;
 }
 
 export interface Config {
@@ -50,9 +53,11 @@ export interface Config {
   /** The Status to set on each GitHub project the issue is on, by agent state, matched to the project's own option
    * names ignoring case and emoji. A state left out leaves Status alone. Default {"working": "In progress"}. */
   projectStatus?: { working?: string; blocked?: string; done?: string };
+  /** How many review-then-fix rounds a done run gets before it's handed to you. Default 3. */
+  reviewRounds?: number;
 }
 
-export type Settings = Required<Omit<Config, 'repos' | 'model' | 'projectStatus'>> & { model: string | null; projectStatus: { working?: string; blocked?: string; done?: string }; repos: Record<string, Required<Omit<Repo, 'worktree'>> & { worktree: string[] | null }> };
+export type Settings = Required<Omit<Config, 'repos' | 'model' | 'projectStatus'>> & { model: string | null; projectStatus: { working?: string; blocked?: string; done?: string }; repos: Record<string, Required<Omit<Repo, 'worktree' | 'review'>> & { worktree: string[] | null; review: string | null }> };
 
 /** The config with every default filled in and every path expanded. */
 export function settle(c: Config): Settings {
@@ -62,7 +67,8 @@ export function settle(c: Config): Settings {
       if (!/^[\w.-]+\/[\w.-]+$/.test(name)) throw new Error(`"${name}" is not owner/repo.`);
       if (!r?.checkout) throw new Error(`${name} has no checkout.`);
       const prompt = expand(r.prompt ?? 'prompts/fix.md');
-      return [name, { checkout: expand(r.checkout), base: r.base ?? 'main', worktree: r.worktree ?? null, prompt: isAbsolute(prompt) ? prompt : join(ROOT, prompt), bugLabels: r.bugLabels ?? ['bug'] }];
+      const review = r.review === false ? null : expand(r.review ?? 'prompts/review.md');
+      return [name, { checkout: expand(r.checkout), base: r.base ?? 'main', worktree: r.worktree ?? null, prompt: isAbsolute(prompt) ? prompt : join(ROOT, prompt), bugLabels: r.bugLabels ?? ['bug'], review: review && (isAbsolute(review) ? review : join(ROOT, review)) }];
     }),
   );
   return {
@@ -77,6 +83,7 @@ export function settle(c: Config): Settings {
     permissionMode: c.permissionMode ?? 'auto',
     silenceMinutes: c.silenceMinutes ?? 30,
     projectStatus: c.projectStatus ?? { working: 'In progress' },
+    reviewRounds: c.reviewRounds ?? 3,
   };
 }
 
