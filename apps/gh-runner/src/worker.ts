@@ -3,7 +3,8 @@
 import { existsSync, mkdirSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, type Settings } from './config';
-import { comment, editBody, moveLabel, openDraft, postReview, prComment, replyTo, reviewComments, setStatus, type Issue, MARK } from './github';
+import { checkRuns, comment, editBody, markReady, moveLabel, openDraft, postReview, prComment, replyTo, reviewComments, setStatus, type Issue, MARK } from './github';
+import { ciPrompt, ciState } from './ci';
 import { diffLines, fixPrompt, matchPosted, parseReplies, parseReview, replyText, REVIEW_INSTRUCTIONS, reviewPayload, type Posted } from './review';
 import { encodeResult, parseResult, RESULT_INSTRUCTIONS, type Result } from './result';
 import { BUG_RULES, kindOf, proofProblem } from './route';
@@ -115,6 +116,8 @@ async function runClaude(s: Settings, args: string[], cwd: string, dir: string, 
 function leftovers(r: Result): string[] {
   const lines: string[] = [];
   const v = r.review;
+  const ci = r.ci;
+  if (ci) lines.push('', `**CI:** ${{ pass: 'green', none: 'no checks ran', fail: 'still red', timeout: 'still running when the runner stopped waiting', stopped: 'stopped' }[ci.state]}${ci.rounds ? ` after ${ci.rounds} fix${ci.rounds === 1 ? '' : 'es'}` : ''}${ci.note ? `. ${ci.note}` : ''}.`);
   if (v) lines.push('', `**Review:** ${v.rounds ? `${v.rounds} round${v.rounds === 1 ? '' : 's'}, ${v.found} found, ${v.fixed} fixed, ${v.declined} declined` : 'clean on the first pass'}${v.stopped ? `. Stopped early: ${v.stopped}` : ''}.`);
   const section = (title: string, items: string[] | undefined) => items?.length && lines.push('', `**${title}**`, ...items.map((x) => `- ${x}`));
   section('Assumptions', r.assumptions);
@@ -125,7 +128,7 @@ function leftovers(r: Result): string[] {
 
 /** The comment for a finished run. The first line is what Today shows. */
 export function resultComment(r: Result, branch: string, pr: string | null): string {
-  const where = pr ? `Draft PR: ${pr}` : `Branch: \`${branch}\``;
+  const where = pr ? `PR: ${pr}` : `Branch: \`${branch}\``;
   if (r.status === 'blocked') return `**Question:** ${r.question}\n\n${r.summary}\n\nReply here to answer. ${where}`;
   return [pr ? `Done. ${where}` : 'Done, with nothing to commit.', '', r.summary, ...leftovers(r)].join('\n');
 }
@@ -264,7 +267,8 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
           const raw = await readOut(fixed.code, fixed.quiet);
           const next = parseResult(raw);
           if (next.status === 'blocked') return { ...next, review: stats };
-          out = { ...out, ...next, tests: next.tests ?? out.tests, proof: next.proof ?? out.proof, noTest: next.noTest ?? out.noTest };
+          // The summary stays the one about the change; a fix round's own summary is in its replies.
+          out = { ...out, ...next, summary: out.summary, tests: next.tests ?? out.tests, proof: next.proof ?? out.proof, noTest: next.noTest ?? out.noTest };
           const head = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
           const replies = parseReplies(raw, posted.length);
           const elsewhere: string[] = [];
@@ -285,6 +289,63 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
       }
       return { ...out, review: stats };
     };
+    /** Waits for the checks on `sha` to finish, or for none to show up within five minutes. */
+    const waitChecks = async (sha: string) => {
+      const start = Date.now();
+      while (true) {
+        const at = ciState(await checkRuns(issue.repo, sha));
+        if (at.state === 'pass' || at.state === 'fail') return at;
+        if (at.state === 'none' && Date.now() - start > 5 * 60_000) return at;
+        if (Date.now() - start > s.ciMinutes * 60_000) return { state: 'timeout' as const, failed: [] };
+        await Bun.sleep(60_000);
+      }
+    };
+    /**
+     * The CI station: out of draft, then wait for the head's checks and hand red ones to the agent's own session,
+     * up to `ciRounds` times. Like review, a failure here stops the station, never the run.
+     */
+    const ciAndFix = async (done: Result): Promise<Result> => {
+      const stats: NonNullable<Result['ci']> = { rounds: 0, state: 'stopped' };
+      let out = done;
+      try {
+        await markReady(r.pr!);
+        log(`${tag}: marked ${r.pr} ready, waiting for CI`);
+        while (true) {
+          const sha = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
+          r = saveRun({ ...r, note: 'Waiting for CI.' });
+          const at = await waitChecks(sha);
+          if (at.state !== 'fail') {
+            stats.state = at.state;
+            break;
+          }
+          if (stats.rounds >= s.ciRounds) {
+            stats.state = 'fail';
+            stats.note = `${at.failed.map((c) => c.name).join(', ')} failed after ${s.ciRounds} tries`;
+            break;
+          }
+          stats.rounds++;
+          log(`${tag}: CI red (${at.failed.map((c) => c.name).join(', ')}), fixing, round ${stats.rounds}`);
+          r = saveRun({ ...r, note: `Fixing CI, round ${stats.rounds}.` });
+          const fixed = await runClaude(s, claudeArgs(s, `${ciPrompt(at.failed, issue.repo, stats.rounds)}\n${RESULT_INSTRUCTIONS}`, r.sessionId, true), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid })));
+          await push();
+          const next = parseResult(await readOut(fixed.code, fixed.quiet));
+          if (next.status === 'blocked') return { ...next, review: out.review, ci: stats };
+          out = { ...out, tests: next.tests ?? out.tests };
+          // No new commit means the agent called the failure unrelated; waiting on the same head again changes nothing.
+          if ((await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim() === sha) {
+            stats.state = 'fail';
+            stats.note = `the agent left it: ${next.summary}`;
+            break;
+          }
+        }
+      } catch (e) {
+        stats.state = 'stopped';
+        stats.note = (e as Error).message;
+        log(`${tag}: CI station stopped, ${stats.note}`);
+        await push();
+      }
+      return { ...out, ci: stats };
+    };
     const timer = setInterval(push, 60_000);
     const { code, quiet } = await runClaude(s, claudeArgs(s, prompt, r.sessionId, resume), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid, note: 'Working.' }))).finally(() => clearInterval(timer));
     await push();
@@ -295,6 +356,7 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
       if (problem) throw new Error(`it called the bug fixed without showing it: ${problem}`);
     }
     if (r.pr && result.status === 'done' && s.repos[issue.repo].review) result = await reviewAndFix(result);
+    if (r.pr && result.status === 'done' && s.ci) result = await ciAndFix(result);
     if (r.pr && result.status === 'done') await editBody(r.pr, prBody(issue, result));
     await comment(issue.url, resultComment(result, branch, r.pr));
     await moveLabel(issue, s.working, result.status === 'blocked' ? s.blocked : null, all);

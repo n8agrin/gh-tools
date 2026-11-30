@@ -209,3 +209,15 @@ export async function reviewComments(url: string, reviewId: number): Promise<{ i
   const made: any[] = JSON.parse(await gh(['api', `repos/${repo}/pulls/${number}/reviews/${reviewId}/comments?per_page=100`]));
   return made.map((c) => ({ id: c.id, path: c.path, line: c.line ?? c.original_line ?? null }));
 }
+
+/** The check runs on a commit, newest first. */
+export async function checkRuns(repo: string, sha: string): Promise<{ name: string; status: string; conclusion: string | null; url: string }[]> {
+  const out = JSON.parse(await gh(['api', `repos/${repo}/commits/${sha}/check-runs?per_page=100`]));
+  const runs = [...(out.check_runs ?? [])].sort((a: any, b: any) => b.id - a.id);
+  return runs.map((c: any) => ({ name: c.name, status: c.status, conclusion: c.conclusion ?? null, url: c.details_url ?? c.html_url ?? '' }));
+}
+
+/** Takes a PR out of draft, which is what starts CI on repos that skip drafts. */
+export async function markReady(url: string) {
+  await gh(['pr', 'ready', url]);
+}

@@ -55,6 +55,12 @@ export interface Config {
   projectStatus?: { working?: string; blocked?: string; done?: string };
   /** How many review-then-fix rounds a done run gets before it's handed to you. Default 3. */
   reviewRounds?: number;
+  /** After review, take the PR out of draft and wait for its checks, handing red ones back to the agent. Default true. */
+  ci?: boolean;
+  /** How many times the agent gets red CI back before it's handed to you. Default 3. */
+  ciRounds?: number;
+  /** How long to wait for one commit's checks before handing it to you. Default 90. */
+  ciMinutes?: number;
 }
 
 export type Settings = Required<Omit<Config, 'repos' | 'model' | 'projectStatus'>> & { model: string | null; projectStatus: { working?: string; blocked?: string; done?: string }; repos: Record<string, Required<Omit<Repo, 'worktree' | 'review'>> & { worktree: string[] | null; review: string | null }> };
@@ -84,6 +90,9 @@ export function settle(c: Config): Settings {
     silenceMinutes: c.silenceMinutes ?? 30,
     projectStatus: c.projectStatus ?? { working: 'In progress' },
     reviewRounds: c.reviewRounds ?? 3,
+    ci: c.ci ?? true,
+    ciRounds: c.ciRounds ?? 3,
+    ciMinutes: c.ciMinutes ?? 90,
   };
 }
 
