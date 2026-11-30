@@ -1027,13 +1027,14 @@ function brief(m) {
 
 const RUNNER_MARK = '<!-- gh-runner';
 
-// Every comment someone else left: line threads by their first comment, reviews with a body, and people's
-// conversation comments. The runner's own, which carry its mark, are left out.
+// Every comment on the PR you might want acted on: line threads by their first comment, reviews with a body, and
+// people's conversation comments. Your own count too, since on a PR gh-runner opened your review is the feedback.
+// The runner's own comments and fix requests carry its mark and are left out.
 function fixCandidates() {
   const g = state.gh;
   const author = state.pr?.author;
   if (!g) return [];
-  const theirs = (c) => c.user !== author && !c.body.includes(RUNNER_MARK) && c.body.trim();
+  const theirs = (c) => !c.body.includes(RUNNER_MARK) && c.body.trim();
   const replied = (id) => g.lines.some((x) => x.replyTo === id && x.user === author);
   return [
     ...g.lines.filter((c) => !c.replyTo && theirs(c)).map((c) => ({ id: c.id, kind: 'line', author: c.user, body: c.body, path: c.path, line: c.line ?? c.originalLine, url: c.url, at: c.at, replied: replied(c.id) })),
@@ -1054,7 +1055,7 @@ function fixSection() {
   const n = fr.picked.size;
   const sent = fr.sent ? `<p class="ok">Sent to gh-runner: <a href="${safe(fr.sent)}" target="_blank" rel="noreferrer">your request ↗</a>. It picks it up on its next look and answers each thread.</p>` : '';
   const body = `${sent}${items.map(row).join('')}<textarea id="fr-note" rows="2" placeholder="Anything else the agent should do (optional)">${esc(fr.note)}</textarea>${fr.error ? `<p class="flag">${esc(fr.error)}</p>` : ''}<span class="da"><button class="btn primary" type="button" id="fr-send" ${fr.sending || (!n && !fr.note.trim()) ? 'disabled' : ''}>${fr.sending ? 'Sending…' : `Send ${n ? `${n} fix${n === 1 ? '' : 'es'}` : 'request'} to the agent`}</button><span class="faint">Posts one comment on this PR and adds the fix label. gh-runner fixes or answers each one.</span></span>`;
-  return bsec('fixreq', 'Comments to fix', `<div class="fixreq">${body}</div>`, `<span class="sub">Pick what gh-runner should act on</span>`);
+  return bsec('fixreq', 'Comments to fix', `<div class="fixreq">${body}</div>`, `<span class="sub">Pick what gh-runner should act on, yours included</span>`);
 }
 
 async function sendFixRequest() {

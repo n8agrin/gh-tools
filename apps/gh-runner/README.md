@@ -66,7 +66,7 @@ A bug isn't done without that proof. The runner checks that the test file it nam
 
 ### Fix requests from gh-review
 
-On your own PR in gh-review, **Comments to fix** lists everyone else's comments: line threads, reviews and conversation comments. Tick the ones you want acted on, optionally say how for each, add anything else in the box under them, and send. gh-review posts one comment on the PR listing them (with the request as hidden JSON) and adds the `fix` label (default `agent:fix`).
+On your own PR in gh-review, **Comments to fix** lists the PR's comments, your own included (on a PR the runner opened, your review is the feedback): line threads, reviews and conversation comments. Tick the ones you want acted on, optionally say how for each, add anything else in the box under them, and send. gh-review posts one comment on the PR listing them (with the request as hidden JSON) and adds the `fix` label (default `agent:fix`).
 
 The runner looks for your open PRs with that label on every pass. It takes the label off, reads your newest fix request, and puts the agent to work:
 
