@@ -20,6 +20,7 @@ You need [Bun](https://bun.sh), the [GitHub CLI](https://cli.github.com) logged 
 - `pollSeconds`: how often it looks (default 60).
 - Per repo, `prompt` is the prompt file the agent gets (default `prompts/fix.md`; `prompts/deep-fix.md` runs `/nate-deep-fix-issue` then `/humanize`), and `worktree` is how to make the worktree, run in your checkout with `{path}`, `{branch}` and `{base}` filled in. For omni: `["bin/worktree-new.mts", "{path}", "origin/{base}", "-b", "{branch}"]`.
 - Per repo, `bugLabels` are the labels that make an issue a bug (default `["bug"]`). See "Bugs go red, then green".
+- `review`: where gh-review runs (default `http://127.0.0.1:4790`), or `false` to skip the review when a run is done.
 - `branchPrefix` (default `agent/`), `model` (passed on every run), `permissionMode` (default `auto`) and `silenceMinutes` (default 30: a run with no output that long is stopped).
 
 Only open issues **assigned to you** in those repos are picked up, oldest first.
@@ -35,7 +36,7 @@ bun run runner        # keep watching
 
 For each issue it starts, the runner swaps `agent:ready` for `agent:working`, makes a worktree on a new branch under `~/.gh-runner/worktrees`, and runs `claude -p` there with the prompt. The agent commits but can't push or open PRs; the runner does that. It pushes new commits every minute, and the first one opens a draft PR that says `Fixes owner/repo#N`, so the work is on GitHub from the start. When the agent ends:
 
-- **Done**: the last commits go up, the PR description gets the summary, tests, assumptions and any review findings it left (plus the same as hidden JSON for gh-review), the issue gets a comment linking the PR, and the working label comes off.
+- **Done**: the last commits go up, the PR description gets the summary, tests, assumptions and any review findings it left (plus the same as hidden JSON for gh-review), the issue gets a comment linking the PR, and the working label comes off. Then the runner asks gh-review to review the PR, the same as pressing Run review, so the brief and the bug hunt are waiting when you open it. gh-review has to be running for that; if it isn't, the runner says so in its log and moves on.
 - **Blocked**: its question as the first line of a comment, and `agent:blocked`, so it shows under Agents asking you on Today.
 - **Failed** (no result, a crash, or `silenceMinutes` of silence): whatever it committed is pushed anyway, then the reason as a comment, and `agent:blocked`.
 

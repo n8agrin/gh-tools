@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { settle } from '../src/config';
 import { parseResult } from '../src/result';
-import { addWorktree, branchFor, claudeArgs, fill, resultComment, sessionStarted } from '../src/worker';
+import { addWorktree, branchFor, claudeArgs, requestReview, fill, resultComment, sessionStarted } from '../src/worker';
 
 test('branchFor makes a short readable branch from the issue', () => {
   expect(branchFor('agent/', { number: 12, title: 'Export button does nothing on Safari!' })).toBe('agent/12-export-button-does-nothing-on-safari');
@@ -73,4 +73,31 @@ test('a worktree setup that fails partway leaves no folder or branch, so the ret
   await expect(addWorktree(s, { repo: 'a/b' }, 'agent/1', path)).rejects.toThrow('yarn: command not found');
   expect(existsSync(path)).toBe(false);
   expect(sh('git rev-parse --verify --quiet refs/heads/agent/1', checkout)).not.toBe(0);
+});
+
+test("a done run's PR goes to gh-review's Run review endpoint as JSON, and its refusal comes back as the error", async () => {
+  const seen: { body: unknown; type: string | null; origin: string | null }[] = [];
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      seen.push({ body: await req.json(), type: req.headers.get('content-type'), origin: req.headers.get('origin') });
+      return seen.length === 1 ? Response.json({ id: 7 }) : Response.json({ error: 'not a PR URL' }, { status: 400 });
+    },
+  });
+  const base = `http://127.0.0.1:${server.port}`;
+  try {
+    expect(await requestReview(base, 'https://github.com/a/b/pull/1')).toBe(7);
+    expect(seen[0]).toEqual({ body: { url: 'https://github.com/a/b/pull/1' }, type: 'application/json', origin: null });
+    await expect(requestReview(base, 'x')).rejects.toThrow('not a PR URL');
+  } finally {
+    server.stop(true);
+  }
+  await expect(requestReview(base, 'https://github.com/a/b/pull/1')).rejects.toThrow();
+});
+
+test('reviews go to gh-review on its usual port unless turned off', () => {
+  const repos = { 'a/b': { checkout: '/x' } };
+  expect(settle({ repos }).review).toBe('http://127.0.0.1:4790');
+  expect(settle({ repos, review: 'http://box:4790/' }).review).toBe('http://box:4790');
+  expect(settle({ repos, review: false }).review).toBeNull();
 });

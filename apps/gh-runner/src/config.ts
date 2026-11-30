@@ -47,9 +47,12 @@ export interface Config {
   permissionMode?: string;
   /** Minutes with no output before a run counts as stuck and is stopped. Default 30. */
   silenceMinutes?: number;
+  /** Where gh-review runs. A done run with a PR asks it to review that PR, so the review is waiting when you open
+   * it. false turns that off. Default http://127.0.0.1:4790. */
+  review?: string | false;
 }
 
-export type Settings = Required<Omit<Config, 'repos' | 'model'>> & { model: string | null; repos: Record<string, Required<Omit<Repo, 'worktree'>> & { worktree: string[] | null }> };
+export type Settings = Required<Omit<Config, 'repos' | 'model' | 'review'>> & { model: string | null; review: string | null; repos: Record<string, Required<Omit<Repo, 'worktree'>> & { worktree: string[] | null }> };
 
 /** The config with every default filled in and every path expanded. */
 export function settle(c: Config): Settings {
@@ -73,6 +76,7 @@ export function settle(c: Config): Settings {
     model: c.model ?? null,
     permissionMode: c.permissionMode ?? 'auto',
     silenceMinutes: c.silenceMinutes ?? 30,
+    review: c.review === false ? null : (c.review ?? 'http://127.0.0.1:4790').replace(/\/+$/, ''),
   };
 }
 

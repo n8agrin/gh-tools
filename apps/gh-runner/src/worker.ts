@@ -60,6 +60,15 @@ export async function removeWorktree(s: Settings, r: Run): Promise<void> {
   await run(['git', 'worktree', 'remove', r.worktree], repo.checkout);
 }
 
+/** Asks gh-review to review a done run's PR, through the same endpoint as its Run review button. gh-review takes a
+ * POST with no Origin header as coming from outside a browser. Exported for tests. */
+export async function requestReview(base: string, pr: string): Promise<number> {
+  const res = await fetch(`${base}/api/review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: pr }) });
+  const body = (await res.json().catch(() => ({}))) as { id?: number; error?: string };
+  if (!res.ok || typeof body.id !== 'number') throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body.id;
+}
+
 /** The claude command for a run, with the runner's own guard rails: it never pushes or opens PRs itself. */
 export function claudeArgs(s: Settings, prompt: string, sessionId: string, resume = false): string[] {
   return [
@@ -216,6 +225,13 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
     await moveLabel(issue, s.working, result.status === 'blocked' ? s.blocked : null, all);
     r = saveRun({ ...r, pid: null, state: result.status, note: result.status === 'blocked' ? result.question! : result.summary });
     log(`${tag}: ${result.status}`);
+    // A failed request never fails the run: the PR is up either way, and Run review still works by hand.
+    if (s.review && r.pr && result.status === 'done') {
+      await requestReview(s.review, r.pr).then(
+        (id) => log(`${tag}: gh-review started review ${id} of ${r.pr}`),
+        (e) => log(`${tag}: couldn't start a review in gh-review at ${s.review}, ${(e as Error).message}`),
+      );
+    }
   } catch (e) {
     const why = (e as Error).message;
     log(`${tag}: failed, ${why}`);
