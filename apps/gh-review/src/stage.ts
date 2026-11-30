@@ -5,10 +5,10 @@ import { loadFindings } from './findings';
 import type { MyPR } from './github';
 import { loadConfig } from './config';
 
-export type StageKey = 'ship' | 'undraft' | 'fix' | 'blocked' | 'hunt' | 'waiting';
+export type StageKey = 'hunt' | 'waiting' | 'blocked' | 'ship';
 
-/** What to do about a PR in its stage. Merge and undraft happen on GitHub; the app only opens the page. */
-export type Next = 'merge' | 'undraft' | 'findings' | 'unblock' | 'hunt' | 'nudge';
+/** What to do about a PR in its stage. Merging happens on GitHub; the app only opens the page. */
+export type Next = 'merge' | 'unblock' | 'hunt' | 'nudge';
 
 export interface Stage {
   key: StageKey;
@@ -21,14 +21,12 @@ export interface Stage {
   stalePass: boolean;
 }
 
-/** In the order a PR moves, which is how the board lays them out. Blocked is off the line, so it goes last. */
+/** Left to right, which is how the board lays them out. Ship is last: it's where a PR leaves the board. */
 export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
-  { key: 'fix', label: 'Fix findings', rule: 'a bug pass ran, findings still open' },
-  { key: 'undraft', label: 'Undraft', rule: 'bug pass on this head, CI green, still a draft' },
-  { key: 'waiting', label: 'Waiting', rule: 'on someone else' },
-  { key: 'ship', label: 'Ship', rule: 'approved, CI green, nothing in the way' },
+  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, on reviewers, CI or a draft' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, or changes requested' },
+  { key: 'ship', label: 'Ship', rule: 'approved, CI green, nothing in the way' },
 ];
 
 /** What the review runs kept here say about one PR's bug passes. */
@@ -54,12 +52,12 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   const blocked = pr.ci === 'failure' ? 'CI is failing' : pr.mergeable === 'CONFLICTING' ? 'It conflicts with its base' : pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes were requested' : null;
   if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
-  if (ev.passOnHead && ev.findings > 0) return { ...base, key: 'fix', next: 'findings', why: `${ev.findings === 1 ? '1 finding' : `${ev.findings} findings`} open from the last bug pass on this head.` };
-  if (pr.isDraft && passed && pr.ci !== 'pending') return { ...base, key: 'undraft', next: 'undraft', why: `Bug pass clean on this head, ${ciWord(pr.ci)}. Still a draft.` };
   if (!passed) return { ...base, key: 'hunt', next: 'hunt', why: ev.passBefore ? 'The last bug pass was on an older head.' : 'No bug pass yet.' };
-  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `Waiting on ${pr.waitingOn.join(', ')}.` };
-  if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: 'Draft with a clean bug pass, waiting on CI.' };
-  return { ...base, key: 'waiting', next: 'nudge', why: 'Bug pass clean, nobody asked to review it yet.' };
+  // Findings don't hold a PR back here: they're on the PR for Claude's auto fix, so the count just rides on the card.
+  const open = base.findings ? ` ${base.findings === 1 ? '1 finding' : `${base.findings} findings`} from the bug pass on this head.` : '';
+  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `Waiting on ${pr.waitingOn.join(', ')}.${open}` };
+  if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: `Draft, ${ciWord(pr.ci)}.${open}` };
+  return { ...base, key: 'waiting', next: 'nudge', why: `Bug pass done, nobody asked to review it yet.${open}` };
 }
 
 /** Steps that count as a bug pass: checks that write findings, and the toolkit's own Check. */

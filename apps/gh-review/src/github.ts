@@ -556,7 +556,7 @@ export async function fetchLabelsAndComment(url: string, needles: string[]): Pro
   return { labels, comment: hit };
 }
 
-/** Adds or removes one label on a PR or issue. Only a click on Today (Test on Depot, Start agent) calls this. */
+/** Adds or removes one label on a PR or issue. Only a click on Today (Test on Depot) calls this. */
 export async function setLabel(url: string, label: string, on: boolean): Promise<void> {
   const { repo, number } = ISSUE_OF(url);
   if (!label.trim()) throw new Error('no label');
@@ -570,60 +570,4 @@ export async function setLabel(url: string, label: string, on: boolean): Promise
   await gh(['api', '-X', 'DELETE', `repos/${repo}/issues/${number}/labels/${encodeURIComponent(label)}`]).catch((e) => {
     if (!/404|Label does not exist/.test(e.message)) throw e;
   });
-}
-
-/** An issue for the agent rows on Today. */
-export interface AgentIssue {
-  url: string;
-  repo: string;
-  number: number;
-  title: string;
-  labels: string[];
-  updatedAt: string;
-  /** The newest comment, which on an issue the agent is blocked on is its question. */
-  lastComment: { author: string; body: string; at: string; url: string } | null;
-}
-
-const ISSUE_QUERY = `
-query($q: String!) {
-  search(type: ISSUE, query: $q, first: 50) {
-    issueCount
-    nodes { ... on Issue { url number title updatedAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 1) { nodes { author { login } body updatedAt url } } } }
-  }
-}`;
-
-/** Exported for tests: one search node as an AgentIssue. */
-export function toAgentIssue(n: any): AgentIssue {
-  const c = n.comments?.nodes?.[0];
-  return {
-    url: n.url,
-    repo: n.repository?.nameWithOwner ?? '',
-    number: n.number,
-    title: n.title ?? '',
-    labels: (n.labels?.nodes ?? []).map((l: any) => l.name),
-    updatedAt: n.updatedAt,
-    lastComment: c ? { author: c.author?.login ?? 'ghost', body: c.body ?? '', at: c.updatedAt, url: c.url } : null,
-  };
-}
-
-/** Your open issues in the agent repos: ones with no agent label yet, ones an agent is asking you about, and how many are queued or in flight. */
-export async function fetchAgentIssues(repos: string[], labels: { ready: string; working: string; blocked: string }): Promise<{ ready: AgentIssue[]; asking: AgentIssue[]; inFlight: number }> {
-  const fixture = process.env.GH_REVIEW_AGENT_FIXTURE;
-  if (fixture) return Bun.file(fixture).json();
-  if (!repos.length) return { ready: [], asking: [], inFlight: 0 };
-  const scope = `is:issue is:open archived:false assignee:@me ${repos.map((r) => `repo:${r}`).join(' ')}`;
-  const q = (extra: string) => gh(['api', 'graphql', '-f', `query=${ISSUE_QUERY}`, '-f', `q=${scope} ${extra}`]).then((o) => JSON.parse(o).data.search);
-  // An issue with a PR that will close it is already being worked, like one an agent finished and unlabeled.
-  const not = [labels.ready, labels.working, labels.blocked].map((l) => `-label:"${l}"`).join(' ');
-  const [ready, asking, flight] = await Promise.all([q(`${not} -linked:pr sort:created-asc`), q(`label:"${labels.blocked}" sort:updated-asc`), q(`label:"${labels.ready}","${labels.working}","${labels.blocked}"`)]);
-  return { ready: ready.nodes.filter((n: any) => n?.number).map(toAgentIssue), asking: asking.nodes.filter((n: any) => n?.number).map(toAgentIssue), inFlight: flight.issueCount };
-}
-
-/** Comments on a PR's conversation. Only a fix request you send from the PR page calls this. */
-export async function commentOnPR(url: string, body: string): Promise<string> {
-  const { repo, number } = ISSUE_OF(url);
-  const proc = Bun.spawn(['gh', 'api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '--input', '-'], { stdin: new Blob([JSON.stringify({ body })]), stdout: 'pipe', stderr: 'pipe' });
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(err.trim() || out.trim() || `gh exited ${code}`);
-  return JSON.parse(out).html_url;
 }

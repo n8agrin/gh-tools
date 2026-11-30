@@ -28,11 +28,11 @@ test('prompt paths are relative to the app unless absolute or under ~', () => {
   expect(appPath('~/p.md')).not.toStartWith('~');
 });
 
-test('the pages get the bug-pass label and the default repo from your config', async () => {
+test('the pages get the bug-pass label, the board review and the default repo from your config', async () => {
   writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b', 'c/d': '~/d' }, checks: [] }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: null, defaultRepo: 'a/b' });
-  writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b' }, checks: [], reviewedLabel: 'bug-pass', defaultRepo: 'c/d' }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', defaultRepo: 'c/d' });
+  expect(await pageConfig()).toEqual({ reviewedLabel: null, boardReview: [], defaultRepo: 'a/b' });
+  writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b' }, checks: [], reviewedLabel: 'bug-pass', boardReview: ['bughunt'], defaultRepo: 'c/d' }));
+  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', boardReview: ['bughunt'], defaultRepo: 'c/d' });
 });
 
 test('the example config names nobody\'s repos, labels or skills', async () => {

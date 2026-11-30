@@ -1,13 +1,12 @@
 // Today: one list of everything where you hold the ball, most-waited-on first, one button per row.
 // It reads only what the review queue and My PRs already fetch, and sets nothing on GitHub.
 import type { ReviewSummary } from './db';
-import type { AgentIssue, Mention, MyPR, ReviewPR } from './github';
+import type { Mention, MyPR, ReviewPR } from './github';
 import { LANE_NAME, type Lane } from './lane';
-import type { AgentRun } from './runner';
 import type { Stage } from './stage';
 
 /** What a row's main button does. The page maps each one to a click or a key. */
-export type Next = 'brief' | 'approve' | 'merge' | 'undraft' | 'findings' | 'unblock' | 'thread' | 'answer' | 'start';
+export type Next = 'brief' | 'approve' | 'merge' | 'unblock' | 'thread';
 
 export interface TodayRow {
   url: string;
@@ -38,7 +37,7 @@ export interface TodayRow {
 }
 
 export interface Band {
-  key: 'review' | 'move' | 'agents' | 'mentions' | 'start';
+  key: 'review' | 'move' | 'mentions';
   label: string;
   rows: TodayRow[];
 }
@@ -48,9 +47,6 @@ export interface Today {
   /** Not rows, just counts: your PRs waiting on others, ones with no bug pass yet, rows you set aside or marked done,
    * and unread mentions of a team you're on, which are rarely yours alone and would bury the rest. */
   counts: { waiting: number; hunt: number; hidden: number; teamMentions: number };
-  /** Issues queued for or held by an agent, against the cap, when your config hands issues to one. `answered` are
-   * blocked issues whose last comment is your reply, waiting for the runner to pick them back up. */
-  agents: { inFlight: number; cap: number; working: AgentRun[]; answered: Pick<TodayRow, 'url' | 'repo' | 'number' | 'title'>[] } | null;
 }
 
 export interface TodayInput {
@@ -67,16 +63,12 @@ export interface TodayInput {
   mineDone: Record<string, { headSha: string }>;
   /** Unread notifications that want you. */
   mentions?: Mention[];
-  /** Your issues in the agent repos, when your config has an agent. */
-  agents?: { ready: AgentIssue[]; asking: AgentIssue[]; inFlight: number; cap: number; working?: AgentRun[] };
 }
 
 /** Your own PRs that need you, in the order to take them: the closest to landing first. */
 const MOVE: Record<string, { tag: string; order: number }> = {
   ship: { tag: 'SHIP', order: 0 },
-  undraft: { tag: 'UNDRAFT', order: 1 },
-  fix: { tag: 'FINDINGS', order: 2 },
-  blocked: { tag: 'BLOCKED', order: 3 },
+  blocked: { tag: 'BLOCKED', order: 1 },
 };
 
 /** What the brief says about a review request, if it was written for the PR's current head. */
@@ -86,22 +78,6 @@ function briefOn(pr: ReviewPR, s: ReviewSummary | undefined): { lane: string | n
   const name = LANE_NAME[s.lane as Lane] ?? s.lane;
   const detail = s.decisions[0] ?? s.intent;
   return { lane: s.lane, decisions: s.decisions, why: detail ? `${name}: ${detail}` : `${name}.` };
-}
-
-/** The first non-empty line of a comment, cut to a sentence's length. */
-const firstLine = (body: string) => {
-  const line = body.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
-};
-
-/** gh-runner ends every comment it writes with this, since on GitHub those comments are yours too. */
-const RUNNER_MARK = '<!-- gh-runner -->';
-
-/** What a blocked issue's last comment asks, without markdown bold and without naming you as the asker. */
-function question(c: AgentIssue['lastComment']): string {
-  if (!c) return 'The agent is waiting on you. Its question is on the issue.';
-  const line = firstLine(c.body.replace(/\*\*/g, ''));
-  return c.body.includes(RUNNER_MARK) ? line : `@${c.author}: ${line}`;
 }
 
 const WHY: Record<string, string> = {
@@ -135,16 +111,8 @@ export function buildToday(i: TodayInput): Today {
     .sort((a, b) => a.order - b.order || a.row.since.localeCompare(b.row.since))
     .map((x) => x.row);
 
-  const issueRow = (x: AgentIssue, o: Pick<TodayRow, 'tag' | 'why' | 'next' | 'since'>): TodayRow => ({ url: x.url, repo: x.repo, number: x.number, title: x.title, mine: false, updatedAt: x.updatedAt, headSha: '', lane: null, decisions: [], findings: 0, labels: x.labels, ...o });
-  // The agent's question is its last comment; its first line is enough to know what it's asking. Once the last
-  // comment is your own reply, the ball is back with the agent, so the issue leaves the band.
-  const blocked = i.agents?.asking ?? [];
-  const yours = (x: AgentIssue) => x.lastComment?.author === i.viewer && !x.lastComment.body.includes(RUNNER_MARK);
-  const asking = blocked.filter((x) => !yours(x)).map((x) => issueRow(x, { tag: 'AGENT', next: 'answer', since: x.lastComment?.at ?? x.updatedAt, why: question(x.lastComment) }));
-  const start = (i.agents?.ready ?? []).map((x) => issueRow(x, { tag: 'ISSUE', next: 'start', since: x.updatedAt, why: 'Assigned to you, no agent on it yet.' }));
-
   // A mention on something that already has a row above is the same thing to do, so it doesn't get a second row.
-  const shown = new Set([...review, ...move, ...asking, ...start].map((r) => r.url));
+  const shown = new Set([...review, ...move].map((r) => r.url));
   const teamMentions = (i.mentions ?? []).filter((m) => m.reason === 'team_mention' && !shown.has(m.url)).length;
   const mentions: TodayRow[] = (i.mentions ?? [])
     .filter((m) => !shown.has(m.url) && m.reason !== 'team_mention')
@@ -158,11 +126,8 @@ export function buildToday(i: TodayInput): Today {
     bands: [
       { key: 'review', label: 'Someone is waiting on you', rows: review },
       { key: 'move', label: 'Your PRs, ready to move', rows: move },
-      ...(i.agents ? [{ key: 'agents' as const, label: 'Agents asking you', rows: asking }] : []),
       { key: 'mentions', label: 'Mentions and replies', rows: mentions },
-      ...(i.agents ? [{ key: 'start' as const, label: 'Ready to start', rows: start }] : []),
     ],
-    agents: i.agents ? { inFlight: i.agents.inFlight, cap: i.agents.cap, working: i.agents.working ?? [], answered: blocked.filter(yours).map(({ url, repo, number, title }) => ({ url, repo, number, title })) } : null,
     counts: {
       waiting: open.filter((p) => stage(p)?.key === 'waiting').length,
       hunt: open.filter((p) => stage(p)?.key === 'hunt').length,

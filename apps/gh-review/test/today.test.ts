@@ -55,10 +55,10 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
   const mine = [pr(1), pr(2), pr(3), pr(4, { updatedAt: '2026-11-01T00:00:00Z' }), pr(5), pr(6), pr(7), pr(8)];
   const stages: Record<string, Stage> = {
     [mine[0].url]: stage('blocked', { next: 'unblock' }),
-    [mine[1].url]: stage('fix', { next: 'findings', findings: 2 }),
+    [mine[1].url]: stage('blocked', { next: 'unblock' }),
     [mine[2].url]: stage('ship', { next: 'merge' }),
     [mine[3].url]: stage('ship', { next: 'merge' }),
-    [mine[4].url]: stage('undraft', { next: 'undraft' }),
+    [mine[4].url]: stage('waiting'),
     [mine[5].url]: stage('waiting'),
     [mine[6].url]: stage('hunt', { next: 'hunt' }),
     [mine[7].url]: stage('ship', { next: 'merge' }),
@@ -66,10 +66,10 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
   // 8 is marked done on its current head, so it stays off until a new commit lands.
   const t = buildToday(input({ mine, stages, mineDone: { [mine[7].url]: { headSha: 'sha8' } } }));
   const move = t.bands[1].rows;
-  expect(urls(move)).toEqual([4, 3, 5, 2, 1]);
-  expect(move.map((r) => r.tag)).toEqual(['SHIP', 'SHIP', 'UNDRAFT', 'FINDINGS', 'BLOCKED']);
-  expect(move[3]).toMatchObject({ next: 'findings', findings: 2, mine: true });
-  expect(t.counts).toEqual({ waiting: 1, hunt: 1, hidden: 1, teamMentions: 0 });
+  expect(urls(move)).toEqual([4, 3, 1, 2]);
+  expect(move.map((r) => r.tag)).toEqual(['SHIP', 'SHIP', 'BLOCKED', 'BLOCKED']);
+  expect(move[2]).toMatchObject({ next: 'unblock', mine: true });
+  expect(t.counts).toEqual({ waiting: 2, hunt: 1, hidden: 1, teamMentions: 0 });
 });
 
 test('mentions come oldest first, and a mention on a PR already above gets no second row', async () => {
@@ -88,27 +88,4 @@ test('mentions come oldest first, and a mention on a PR already above gets no se
   expect(t.bands[2].rows.map((r) => r.thread)).toEqual(['102']);
   expect(t.bands[2].rows[0]).toMatchObject({ number: 63140, tag: 'MENTION', next: 'thread', why: "New comments on a thread you're in." });
   expect(t.counts.teamMentions).toBe(1);
-});
-
-test("an agent's question comes before mentions, and issues to start come last", async () => {
-  const agents = { ...(await Bun.file(`${import.meta.dir}/agent-issues.json`).json()), cap: 5 };
-  // A mention on the blocked issue is the same thing to do as answering it.
-  const mentions = [{ id: '1', url: 'https://github.com/acme/app/issues/3', repo: 'acme/app', number: 3, title: 'Speed up the board', reason: 'mention', updatedAt: '2026-11-15T10:00:00Z' }];
-  const t = buildToday(input({ agents, mentions: mentions as any }));
-  expect(t.bands.map((b) => b.key)).toEqual(['review', 'move', 'agents', 'mentions', 'start']);
-  const [asking] = t.bands[2].rows;
-  expect(asking).toMatchObject({ tag: 'AGENT', next: 'answer', number: 3, why: '@agent-bot: Should the cache live in sqlite or memory?', since: '2026-11-15T09:00:00Z' });
-  expect(t.bands[3].rows).toEqual([]);
-  expect(t.bands[4].rows.map((r) => [r.number, r.tag, r.next])).toEqual([[7, 'ISSUE', 'start'], [9, 'ISSUE', 'start']]);
-  expect(t.agents).toEqual({ inFlight: 2, cap: 5, working: [], answered: [] });
-  // Without an agent in your config there are no agent bands.
-  expect(buildToday(input()).bands.map((b) => b.key)).toEqual(['review', 'move', 'mentions']);
-});
-
-test('a question gh-runner asked reads plainly, and your answer takes it off the band', () => {
-  const issue = (n: number, author: string, body: string) => ({ url: `https://github.com/a/b/issues/${n}`, repo: 'a/b', number: n, title: `Issue ${n}`, labels: ['agent:blocked'], updatedAt: '2026-11-15T00:00:00Z', lastComment: { author, body, at: '2026-11-15T09:00:00Z', url: '' } });
-  const asking = [issue(1, 'me', '**Question:** Which flag?\n\nMore.\n\n<!-- gh-runner -->\n'), issue(2, 'me', 'The old one.'), issue(3, 'pat', 'What about tests?')];
-  const t = buildToday(input({ agents: { ready: [], asking, inFlight: 3, cap: 5 } as any }));
-  expect(t.bands.find((b) => b.key === 'agents')!.rows.map((r) => [r.number, r.why])).toEqual([[1, 'Question: Which flag?'], [3, '@pat: What about tests?']]);
-  expect(t.agents!.answered).toEqual([{ url: 'https://github.com/a/b/issues/2', repo: 'a/b', number: 2, title: 'Issue 2' }]);
 });
