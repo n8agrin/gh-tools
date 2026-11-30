@@ -23,6 +23,7 @@ const state = {
   live: {},
   reviewing: new Set(),
   reviewedLabel: null,
+  boardReview: [],
   fetchedAt: null,
   error: null,
   loading: true,
@@ -232,7 +233,7 @@ function render() {
 
 const say = (msg) => ((state.status = msg), render());
 
-const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
+const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
 
 async function load() {
   state.loading = true;
@@ -338,7 +339,8 @@ async function review(p = current()) {
   if (!p) return;
   state.reviewing.add(p.url);
   say(`Review started on #${p.number} · runs in the background`);
-  const res = await post('/api/review', { url: p.url });
+  // Your config's boardReview, like your bug hunt, runs on its own; without it this is the usual review.
+  const res = await post('/api/review', { url: p.url, only: state.boardReview });
   if (res.error) state.reviewing.delete(p.url), say(res.error);
 }
 

@@ -37,6 +37,11 @@ export interface Check {
   needs?: string;
   /** A file the check needs in the PR's own branch, like a repo command it runs. Without it the check is skipped. */
   needsInPR?: string;
+  /** The command posts its own review to GitHub, like a skill run with permission to comment. It gets your real gh
+   * and git instead of the read-only ones, so only set it on a command you trust to post. */
+  posts?: boolean;
+  /** How long it may run before it's stopped. Defaults to 20 minutes, or 45 for an optional check. */
+  minutes?: number;
 }
 
 /** A remote test box per PR that a label starts and a bot comment reports on, like a preview deploy. */
@@ -95,6 +100,8 @@ export interface Config {
   /** The app to open GitHub links in, like "Google Chrome". Defaults to your default browser. */
   browser?: string;
   checks: Check[];
+  /** The checks Run review on the board runs, by key, like ["bughunt"]. Without it the board runs the usual review. */
+  boardReview?: string[];
   /** Paths that make a PR red whatever the AI says. */
   red?: RedPath[];
   /** Per-PR commands bound to Shift plus a key. */
@@ -138,7 +145,7 @@ export async function loadConfig(): Promise<Config> {
 /** What the pages need from your config. */
 export async function pageConfig() {
   const c = await loadConfig();
-  return { reviewedLabel: c.reviewedLabel ?? null, defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
+  return { reviewedLabel: c.reviewedLabel ?? null, boardReview: c.boardReview ?? [], defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
 }
 
 /** Used when your config doesn't list danger areas. */

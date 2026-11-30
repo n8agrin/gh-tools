@@ -142,11 +142,13 @@ const HEARS_SAID = new Set(['check', 'taste']);
 async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = ''): Promise<string> {
   const floor = check.key === 'brief' ? pathFloor(pr.files.map((f) => f.path), red) : [];
   const fill = (s: string) => s.replace(/\{url\}/g, pr.url).replace(/\{repo\}/g, pr.repo).replace(/\{number\}/g, String(pr.number));
-  const minutes = check.optional ? 45 : 20;
+  const minutes = check.minutes ?? (check.optional ? 45 : 20);
   // The findings file sits in the worktree, the one place a read-only check is allowed to write.
   const findingsFile = check.findings ? join(cwd, '.gh-review-findings.json') : '';
   if (check.command) {
-    const env = { ...process.env, PATH: `${READONLY_BIN}:${process.env.PATH}`, GH_REVIEW_WORKTREES: worktrees, GH_REVIEW_FINDINGS: findingsFile || undefined };
+    // A command that posts its own review needs the real gh and git; every other check gets the read-only wrappers.
+    const path = check.posts ? process.env.PATH : `${READONLY_BIN}:${process.env.PATH}`;
+    const env = { ...process.env, PATH: path, GH_REVIEW_WORKTREES: worktrees, GH_REVIEW_FINDINGS: findingsFile || undefined, CLAUDECODE: undefined };
     const r = await run(check.command.map(fill).map(expand), cwd, env, minutes * 60_000, procs);
     if (r.timedOut) throw new Error(`timed out after ${minutes} minutes`);
     if (r.code !== 0) throw new Error((r.err || r.out).trim().slice(-2000) || `${check.command[0]} exited ${r.code}`);
@@ -211,7 +213,9 @@ async function saveToolFindings(check: Check, pr: PRDetail, path: string, review
   if (!existsSync(path)) return `\n\n_${check.label} wrote no findings file, so there's nothing to post from here._`;
   try {
     const findings = parseFindings(JSON.parse(await Bun.file(path).text()), await fetchDiff(pr.url));
-    saveFindings({ reviewId, key: check.key, headSha: pr.headSha, findings, posted: [] });
+    // A check that posted its own review already put every finding on the PR, so the page doesn't offer them again.
+    const posted = check.posts && findings.length ? [{ url: null, at: new Date().toISOString(), ids: findings.map((f) => f.id) }] : [];
+    saveFindings({ reviewId, key: check.key, headSha: pr.headSha, findings, posted });
     return '';
   } catch (e) {
     return `\n\n_Couldn't read ${check.label}'s findings file: ${(e as Error).message}_`;
@@ -244,8 +248,8 @@ export function stopReview(url: string, key?: string): boolean {
 
 /**
  * Start a review in the background and return its id. One review per PR runs at a time.
- * With `only`, just those checks run and every other step is copied from run `from`, so adding
- * an optional check or redoing one section doesn't redo the rest.
+ * With `only`, just those checks run. Given run `from`, every other step is copied from it, so adding
+ * an optional check or redoing one section doesn't redo the rest; without it, the run has only those checks.
  */
 export async function startReview(url: string, extras: string[], only: string[] = [], from?: number): Promise<number> {
   const past = listReviews(url);
@@ -253,12 +257,14 @@ export async function startReview(url: string, extras: string[], only: string[] 
   if (running) return running.id;
   const [pr, config] = await Promise.all([fetchPR(url), loadConfig()]);
   const base = only.length ? past.find((r) => r.id === from) : undefined;
-  if (only.length && !base) throw new Error('There is no earlier run to keep the other steps from, so run everything instead.');
+  if (only.length && from !== undefined && !base) throw new Error('There is no earlier run to keep the other steps from, so run everything instead.');
   // Mixing results from two different heads would hide that some of them are stale.
   if (base && base.headSha !== pr.headSha) throw new Error(`The PR has new commits since run ${base.id}, so run everything instead.`);
   const mine = !!viewer() && pr.author === viewer();
   const wanted = config.checks.filter((c) => !(mine && c.skipOnMine));
-  const checks = base ? wanted.filter((c) => only.includes(c.key)) : wanted.filter((c) => !c.optional || extras.includes(c.key));
+  // A check that posts to GitHub runs only when picked by name, never as part of a plain or automatic run.
+  const checks = only.length ? wanted.filter((c) => only.includes(c.key)) : wanted.filter((c) => (!c.optional && !c.posts) || extras.includes(c.key));
+  if (!checks.length) throw new Error(`None of ${only.join(', ')} is a check in your config.`);
   const fresh = (c: Check): ReviewStep => ({ key: c.key, label: c.label, status: 'queued' });
   // A check the config no longer has (the merge call the brief replaced) isn't carried forward.
   const kept = (base?.steps ?? []).filter((x) => x.key !== 'gate' && x.key !== 'worktree' && config.checks.some((c) => c.key === x.key)).map((x) => (only.includes(x.key) ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined } : { ...x }));

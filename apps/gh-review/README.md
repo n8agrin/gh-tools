@@ -58,6 +58,19 @@ My PRs (`/mine`) has a Board link (`b`). On My PRs, `e` marks the selected PR do
 
 `/board` shows your own open PRs as a kanban with one column per pipeline stage, left to right: Hunt (no bug pass on the current head yet), Waiting (bug pass done, on reviewers, CI, or still a draft), Blocked (red CI, a conflict, or changes requested), and last Ship (approved, CI green, nothing in the way). Drafts carry a Draft stamp wherever they sit, and findings from the bug pass show as a count on the card rather than holding it in a column. A bug pass is a finished review run on the PR's current head with a findings check in it, or the `reviewedLabel` on the PR. Nothing on the board is set by hand and cards don't drag: a stage comes from GitHub, so the button on the selected card is how a PR moves. `h`, `j`, `k` and `l` walk the cards, `Enter` opens the PR page, `o` opens GitHub, where merging happens, and `⇧R` runs a review.
 
+### Bug hunt on the board
+
+`boardReview` in your config names the checks Run review runs from the board, instead of the usual review. To run the nate-bug-hunt skill there, with the skill posting its own review the way `/nate-bug-hunt <N> --comment` does, add a command check and point the board at it:
+
+```json
+"boardReview": ["bughunt"],
+"checks": [
+  { "key": "bughunt", "label": "Bug hunt", "command": ["~/src/gh-tools/apps/gh-review/bin/bug-hunt.ts", "{number}"], "posts": true, "findings": true, "optional": true, "minutes": 40, "needs": "~/.claude/skills/nate-bug-hunt/SKILL.md" }
+]
+```
+
+`bin/bug-hunt.ts` runs in the PR head's worktree. It starts the hunt in a cold headless session with the skill's own flags, then calls the skill's `hunt.py render` and `hunt.py post`, so the inline review on GitHub is the skill's. The step's output on the PR page is the skill's `review.md`, and the findings count shows on the board card. `"posts": true` gives that one check your real `gh` and `git`; such a check only runs when picked by name, never in a plain or `auto` review.
+
 ## Today
 
 Today (`/`, the home page) is one list of everything where you hold the ball. Review requests come first, oldest first, each with what its brief left for you; then your own PRs that can move (ship, blocked), closest to landing first. Each row has one main button on `Enter`: open the brief, approve (only when the brief cleared it on the current commit, and after a confirm), or open the PR on GitHub to merge or unblock. `x` sets a row aside until the PR changes, the same set-aside as the review queue and My PRs. Your PRs waiting on others and ones with no bug pass yet are counts at the bottom, not rows.
