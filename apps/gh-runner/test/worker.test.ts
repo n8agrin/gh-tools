@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { settle } from '../src/config';
 import { parseResult } from '../src/result';
-import { branchFor, claudeArgs, fill, resultComment, sessionStarted } from '../src/worker';
+import { addWorktree, branchFor, claudeArgs, fill, resultComment, sessionStarted } from '../src/worker';
 
 test('branchFor makes a short readable branch from the issue', () => {
   expect(branchFor('agent/', { number: 12, title: 'Export button does nothing on Safari!' })).toBe('agent/12-export-button-does-nothing-on-safari');
@@ -58,4 +58,19 @@ test('a session counts as started only once claude logged its init line for it',
   expect(sessionStarted([hook, failed].join('\n'), 's1')).toBe(false);
   expect(sessionStarted([init('s0'), hook].join('\n'), 's1')).toBe(false);
   expect(sessionStarted([hook, init('s1')].join('\n'), 's1')).toBe(true);
+});
+
+test('a worktree setup that fails partway leaves no folder or branch, so the retry runs setup again', async () => {
+  const { mkdtempSync, existsSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const root = mkdtempSync(join(tmpdir(), 'gh-runner-wt-'));
+  const sh = (cmd: string, cwd = root) => Bun.spawnSync(['sh', '-c', cmd], { cwd }).exitCode;
+  sh('git init -q -b main origin && git -C origin -c user.email=t@t -c user.name=t commit -q --allow-empty -m init && git clone -q origin clone');
+  const checkout = join(root, 'clone');
+  const path = join(root, 'wt');
+  const s = settle({ repos: { 'a/b': { checkout, worktree: ['sh', '-c', 'git worktree add -q -b {branch} {path} origin/{base} && echo "yarn: command not found" >&2 && exit 1'] } } });
+  await expect(addWorktree(s, { repo: 'a/b' }, 'agent/1', path)).rejects.toThrow('yarn: command not found');
+  expect(existsSync(path)).toBe(false);
+  expect(sh('git rev-parse --verify --quiet refs/heads/agent/1', checkout)).not.toBe(0);
 });

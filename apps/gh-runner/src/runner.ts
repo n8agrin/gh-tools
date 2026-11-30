@@ -8,7 +8,7 @@ import { fetchQueue, moveLabel, prState, viewer, type Issue } from './github';
 import { answered, orphaned, pick, sweepable } from './pick';
 import { kindOf } from './route';
 import { listRuns } from './runs';
-import { removeWorktree, work, type Begin } from './worker';
+import { projectStatus, removeWorktree, work, type Begin } from './worker';
 
 const args = new Set(process.argv.slice(2));
 const once = args.has('--once');
@@ -60,6 +60,7 @@ async function tick() {
     // The label moves first, so the issue leaves its band on Today before any work starts.
     if (from) await moveLabel(issue, from, s.working, all);
     log(`${what} ${issue.repo}#${issue.number} as a ${kind}: ${issue.title}`);
+    await projectStatus(s, issue, 'working', log);
     running.set(issue.url, work(s, issue, log, begin).finally(() => running.delete(issue.url)));
   };
   for (const issue of lost) await go(issue, null, { resume: true, message: RESTARTED }, 'pick up');

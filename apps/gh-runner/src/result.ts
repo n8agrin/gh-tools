@@ -21,6 +21,10 @@ export interface Result {
   proof?: { test: string; command: string; red: string; green: string };
   /** For a bug no test can show: why. */
   noTest?: string;
+  /** Set by the runner, not the agent: what the Review and Fix stations did after the agent called it done. */
+  review?: { rounds: number; found: number; fixed: number; declined: number; stopped?: string };
+  /** Set by the runner: how CI ended after the PR left draft, and how many times the agent fixed it. */
+  ci?: { rounds: number; state: 'pass' | 'none' | 'fail' | 'timeout' | 'stopped'; note?: string };
 }
 
 /** The instructions every worker prompt ends with, whatever the repo's own prompt says. */
