@@ -36,6 +36,8 @@ export interface Config {
   ready?: string;
   /** The label while an agent works on it. Default agent:working. */
   working?: string;
+  /** The label gh-review puts on your PR with a fix request, for the runner to pick up. Default agent:fix. */
+  fix?: string;
   /** The label while the agent waits on you. Default agent:blocked. */
   blocked?: string;
   /** How many issues may be working or blocked at once. Default 5. */
@@ -82,6 +84,7 @@ export function settle(c: Config): Settings {
     ready: c.ready ?? 'agent:ready',
     working: c.working ?? 'agent:working',
     blocked: c.blocked ?? 'agent:blocked',
+    fix: c.fix ?? 'agent:fix',
     cap: c.cap ?? 5,
     pollSeconds: c.pollSeconds ?? 60,
     branchPrefix: c.branchPrefix ?? 'agent/',

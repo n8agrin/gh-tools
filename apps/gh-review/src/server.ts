@@ -5,13 +5,14 @@ import { listRuns, loadActions, startAction } from './actions';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
-import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchAgentIssues, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type MyPR } from './github';
+import { commentOnPR, createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchAgentIssues, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type MyPR } from './github';
 import { agentLabels, CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
 import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
 import { autoLimits, autoPick, headKey, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
 import { refusePost } from './origin';
+import { fixRequestBody, parseFixRequest } from './fixreq';
 import { workingRuns } from './runner';
 import { localSlot, releaseSlot, slotBlockers, takeSlot } from './local';
 import { openCommand, sessionState, startTunnel, stopTunnel, tunnelRunning } from './session';
@@ -321,6 +322,22 @@ const server = Bun.serve({
             return json({ error: (e as Error).message }, 400);
           }
           return json({ run });
+        }
+        if (pathname === '/api/fixrequest') {
+          // Hands the comments you picked on your own PR to gh-runner: one PR comment and its fix label, after a confirm.
+          if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(body.url)) return json({ error: 'not a PR URL' }, 400);
+          const { agent } = await loadConfig();
+          if (!agent) return json({ error: 'Fix requests need the agent config, the same one Start agent uses.' }, 400);
+          const pr = await fetchPR(body.url);
+          if (pr.author !== (await me())) return json({ error: 'Fix requests are only for your own PRs.' }, 403);
+          try {
+            const text = fixRequestBody(parseFixRequest(body));
+            const comment = await commentOnPR(body.url, text);
+            await setLabel(body.url, agentLabels(agent).fix, true);
+            return json({ ok: true, comment });
+          } catch (e) {
+            return json({ error: (e as Error).message }, 400);
+          }
         }
         if (pathname === '/api/followup') {
           // Files a follow-up issue in the PR's repo, only after you confirm the draft on the PR page.

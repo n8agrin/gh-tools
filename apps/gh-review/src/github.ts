@@ -618,3 +618,12 @@ export async function fetchAgentIssues(repos: string[], labels: { ready: string;
   const [ready, asking, flight] = await Promise.all([q(`${not} -linked:pr sort:created-asc`), q(`label:"${labels.blocked}" sort:updated-asc`), q(`label:"${labels.ready}","${labels.working}","${labels.blocked}"`)]);
   return { ready: ready.nodes.filter((n: any) => n?.number).map(toAgentIssue), asking: asking.nodes.filter((n: any) => n?.number).map(toAgentIssue), inFlight: flight.issueCount };
 }
+
+/** Comments on a PR's conversation. Only a fix request you send from the PR page calls this. */
+export async function commentOnPR(url: string, body: string): Promise<string> {
+  const { repo, number } = ISSUE_OF(url);
+  const proc = Bun.spawn(['gh', 'api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '--input', '-'], { stdin: new Blob([JSON.stringify({ body })]), stdout: 'pipe', stderr: 'pipe' });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(err.trim() || out.trim() || `gh exited ${code}`);
+  return JSON.parse(out).html_url;
+}

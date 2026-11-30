@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { HOME, type Settings } from './config';
 import { checkRuns, comment, editBody, markReady, moveLabel, openDraft, postReview, prComment, replyTo, reviewComments, setStatus, type Issue, MARK } from './github';
 import { ciPrompt, ciState } from './ci';
-import { diffLines, fixPrompt, matchPosted, parseReplies, parseReview, replyText, REVIEW_INSTRUCTIONS, reviewPayload, type Posted } from './review';
+import { fixItems, type FixRequest } from './fixreq';
+import { diffLines, fixPrompt, matchPosted, where, parseReplies, parseReview, replyText, REVIEW_INSTRUCTIONS, reviewPayload, type Posted } from './review';
 import { encodeResult, parseResult, RESULT_INSTRUCTIONS, type Result } from './result';
 import { BUG_RULES, kindOf, proofProblem } from './route';
 import { loadRun, runDir, runKey, saveRun, type Run } from './runs';
@@ -28,23 +29,28 @@ async function run(cmd: string[], cwd: string): Promise<string> {
 
 // Git locks the clone while it fetches or adds a worktree, so worktrees for one clone are made one at a time.
 const queue = new Map<string, Promise<unknown>>();
-function makeWorktree(s: Settings, issue: Issue, branch: string, path: string): Promise<void> {
+function makeWorktree(s: Settings, issue: Issue, branch: string, path: string, from?: string): Promise<void> {
   const key = s.repos[issue.repo].checkout;
-  const next = (queue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => addWorktree(s, issue, branch, path));
+  const next = (queue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => addWorktree(s, issue, branch, path, from));
   queue.set(key, next);
   return next;
 }
 
 /** Exported for tests. A failed setup (the repo's own worktree script can stop after `git worktree add`, before
  * installing) leaves nothing behind: a retry skips an existing folder, so it would start in a half-made one. */
-export async function addWorktree(s: Pick<Settings, 'repos'>, issue: Pick<Issue, 'repo'>, branch: string, path: string) {
-  if (existsSync(path)) return;
+export async function addWorktree(s: Pick<Settings, 'repos'>, issue: Pick<Issue, 'repo'>, branch: string, path: string, from?: string) {
   const repo = s.repos[issue.repo];
+  if (existsSync(path)) {
+    // An existing PR branch catches up with what was pushed since, like your own commits; a diverged one is left alone.
+    if (from) await run(['git', 'fetch', 'origin', from], path).then(() => run(['git', 'merge', '--ff-only', `origin/${from}`], path)).catch(() => {});
+    return;
+  }
   mkdirSync(join(HOME, 'worktrees'), { recursive: true });
-  await run(['git', 'fetch', 'origin', repo.base], repo.checkout);
+  const start = from ?? repo.base;
+  await run(['git', 'fetch', 'origin', start], repo.checkout);
   // A branch left from an earlier run (its worktree removed after the PR closed) is checked out again, not made anew.
   const had = await run(['git', 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], repo.checkout).then(() => true, () => false);
-  const cmd = had ? ['git', 'worktree', 'add', path, branch] : repo.worktree ? repo.worktree.map((a) => fill(a, { path, branch, base: repo.base })) : ['git', 'worktree', 'add', '-b', branch, path, `origin/${repo.base}`];
+  const cmd = had ? ['git', 'worktree', 'add', path, branch] : repo.worktree ? repo.worktree.map((a) => fill(a, { path, branch, base: start })) : ['git', 'worktree', 'add', '-b', branch, path, `origin/${start}`];
   await run(cmd, repo.checkout).catch(async (e) => {
     await run(['git', 'worktree', 'remove', '--force', path], repo.checkout).catch(() => rmSync(path, { recursive: true, force: true }));
     await run(['git', 'worktree', 'prune'], repo.checkout).catch(() => {});
@@ -133,6 +139,9 @@ export function resultComment(r: Result, branch: string, pr: string | null): str
   return [pr ? `Done. ${where}` : 'Done, with nothing to commit.', '', r.summary, ...leftovers(r)].join('\n');
 }
 
+/** The comment when a fix request is done. */
+export const fixComment = (r: Result) => [`Done with your fix request: ${r.review?.fixed ?? 0} fixed, ${r.review?.declined ?? 0} declined. Each answer is on its thread.`, '', r.summary, ...leftovers({ ...r, review: undefined })].join('\n');
+
 /** The last lines of a test run as a code block, with any fence in the output defused. */
 const output = (text: string) => ['```', ...text.trim().split('\n').slice(-25).map((l) => l.replace(/```/g, "'''")), '```'];
 
@@ -164,7 +173,11 @@ async function sync(s: Settings, issue: Issue, r: Run, pushed: { sha: string }):
 }
 
 /** How a run begins: fresh from the repo's prompt, or the same Claude session carrying on with a message. */
-export type Begin = { resume: false } | { resume: true; message: string };
+export type Begin =
+  | { resume: false }
+  | { resume: true; message: string }
+  /** A fix request on a PR: the PR's branch, and whether it's still a draft (CI waits only on a ready PR). */
+  | { resume: false; fix: FixRequest; pr: string; branch: string; draft: boolean };
 
 /** The message a resumed session gets: your answer, or a note that the runner restarted. */
 export const resumePrompt = (message: string) => `${message.trim()}\n${RESULT_INSTRUCTIONS}`;
@@ -185,23 +198,26 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
   mkdirSync(dir, { recursive: true });
   const before = await loadRun(issue.repo, issue.number);
   if (begin.resume && !before) throw new Error(`no run to resume for ${issue.url}`);
-  const branch = before?.branch ?? branchFor(s.branchPrefix, issue);
+  const fix = 'fix' in begin ? begin : null;
+  const branch = before?.branch ?? fix?.branch ?? branchFor(s.branchPrefix, issue);
   let r: Run = saveRun({
     url: issue.url, repo: issue.repo, number: issue.number, title: issue.title, state: 'working', branch,
     worktree: before?.worktree ?? join(HOME, 'worktrees', runKey(issue.repo, issue.number)),
-    sessionId: begin.resume ? before!.sessionId : crypto.randomUUID(),
-    pid: null, pr: before?.pr ?? null, startedAt: before?.startedAt ?? new Date().toISOString(), updatedAt: '',
+    // A fix request goes back to the session that wrote the branch, when there is one.
+    sessionId: begin.resume || (fix && before) ? before!.sessionId : crypto.randomUUID(),
+    pid: null, pr: before?.pr ?? fix?.pr ?? null, startedAt: before?.startedAt ?? new Date().toISOString(), updatedAt: '',
     kind: before?.kind ?? kindOf(issue.labels, s.repos[issue.repo].bugLabels),
-    note: begin.resume ? 'Picking up again.' : 'Starting.',
+    note: fix ? 'Working on your fix request.' : begin.resume ? 'Picking up again.' : 'Starting.',
   });
   const tag = `${issue.repo}#${issue.number}`;
   try {
-    await makeWorktree(s, issue, branch, r.worktree);
+    await makeWorktree(s, issue, branch, r.worktree, fix?.branch);
     // With no session to go back to, it starts one with the repo's prompt and your message after it.
-    const resume = begin.resume && sessionStarted(await Bun.file(join(dir, 'transcript.jsonl')).text().catch(() => ''), r.sessionId);
+    const started = sessionStarted(await Bun.file(join(dir, 'transcript.jsonl')).text().catch(() => ''), r.sessionId);
+    const resume = begin.resume && started;
     const fresh = () => Bun.file(s.repos[issue.repo].prompt).text().then((t) => fill(t, { url: issue.url, repo: issue.repo, number: issue.number }));
     const prompt = resume ? resumePrompt(begin.message) : `${await fresh()}${begin.resume ? `\n\n${begin.message.trim()}\n` : ''}${r.kind === 'bug' ? BUG_RULES : ''}${RESULT_INSTRUCTIONS}`;
-    log(`${tag}: ${resume ? 'resuming' : 'working'} as a ${r.kind} in ${r.worktree}`);
+    if (!fix) log(`${tag}: ${resume ? 'resuming' : 'working'} as a ${r.kind} in ${r.worktree}`);
     // While it works, each new commit goes up, and the first one opens the draft PR, so the work is on GitHub from minute one.
     const pushed = { sha: '' };
     let syncing: Promise<void> = Promise.resolve();
@@ -222,6 +238,32 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
         throw new Error(code === 0 ? 'it finished without writing a result' : `claude exited ${code}${err ? ` (${err.slice(0, 200)})` : ''}`);
       }
       return Bun.file(file).json();
+    };
+    /**
+     * One fix round: the agent works through `posted`, the runner pushes, then answers each thread with what was done.
+     * Answers for items with no thread go in one PR comment. `resume` false starts a session on the PR from scratch.
+     */
+    const fixRound = async (posted: Posted[], lead: number | string, heading: string, fixLabel?: string, resumeIt = true) => {
+      const intro = resumeIt ? '' : `You're working on the PR ${r.pr} (branch \`${branch}\`, already checked out here). Read it first with \`gh pr view ${r.pr} --comments\` and its diff.\n\n`;
+      const ran = await runClaude(s, claudeArgs(s, `${intro}${fixPrompt(posted, lead, fixLabel)}\n${RESULT_INSTRUCTIONS}`, r.sessionId, resumeIt), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid })));
+      await push();
+      const raw = await readOut(ran.code, ran.quiet);
+      const next = parseResult(raw);
+      const tally = { fixed: 0, declined: 0 };
+      if (next.status === 'blocked') return { next, ...tally };
+      const head = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
+      const replies = parseReplies(raw, posted.length);
+      const elsewhere: string[] = [];
+      for (const reply of replies) {
+        reply.outcome === 'fixed' ? tally.fixed++ : tally.declined++;
+        const f = posted[reply.n - 1];
+        if (f.commentId) await replyTo(r.pr!, f.commentId, replyText(reply, head, MARK));
+        else elsewhere.push(`- ${where(f)}${f.title}: ${replyText(reply, head, '').trim()}`);
+      }
+      const unanswered = posted.filter((_, i) => !replies.some((x) => x.n === i + 1));
+      if (unanswered.length) elsewhere.push(...unanswered.map((f) => `- ${where(f)}${f.title}: no answer from the agent.`));
+      if (elsewhere.length) await prComment(r.pr!, [heading, '', ...elsewhere].join('\n'));
+      return { next, ...tally };
     };
     /**
      * The Review and Fix stations: a fresh session reviews the branch, the runner posts what it finds inline, and the
@@ -262,25 +304,12 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
           }
 
           r = saveRun({ ...r, note: `Fixing review round ${round}.` });
-          const fixed = await runClaude(s, claudeArgs(s, `${fixPrompt(posted, round)}\n${RESULT_INSTRUCTIONS}`, r.sessionId, true), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid })));
-          await push();
-          const raw = await readOut(fixed.code, fixed.quiet);
-          const next = parseResult(raw);
+          const { next, fixed, declined } = await fixRound(posted, round, `Answers to review round ${round}:`);
           if (next.status === 'blocked') return { ...next, review: stats };
+          stats.fixed += fixed;
+          stats.declined += declined;
           // The summary stays the one about the change; a fix round's own summary is in its replies.
           out = { ...out, ...next, summary: out.summary, tests: next.tests ?? out.tests, proof: next.proof ?? out.proof, noTest: next.noTest ?? out.noTest };
-          const head = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
-          const replies = parseReplies(raw, posted.length);
-          const elsewhere: string[] = [];
-          for (const reply of replies) {
-            reply.outcome === 'fixed' ? stats.fixed++ : stats.declined++;
-            const f = posted[reply.n - 1];
-            if (f.commentId) await replyTo(r.pr!, f.commentId, replyText(reply, head, MARK));
-            else elsewhere.push(`- \`${f.path}:${f.line}\` ${f.title}: ${replyText(reply, head, '').trim()}`);
-          }
-          const unanswered = posted.filter((_, i) => !replies.some((x) => x.n === i + 1));
-          if (unanswered.length) elsewhere.push(...unanswered.map((f) => `- \`${f.path}:${f.line}\` ${f.title}: no answer from the agent.`));
-          if (elsewhere.length) await prComment(r.pr!, [`Answers to review round ${round}:`, '', ...elsewhere].join('\n'));
         }
       } catch (e) {
         stats.stopped = (e as Error).message;
@@ -304,12 +333,14 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
      * The CI station: out of draft, then wait for the head's checks and hand red ones to the agent's own session,
      * up to `ciRounds` times. Like review, a failure here stops the station, never the run.
      */
-    const ciAndFix = async (done: Result): Promise<Result> => {
+    const ciAndFix = async (done: Result, ready = true): Promise<Result> => {
       const stats: NonNullable<Result['ci']> = { rounds: 0, state: 'stopped' };
       let out = done;
       try {
-        await markReady(r.pr!);
-        log(`${tag}: marked ${r.pr} ready, waiting for CI`);
+        if (ready) {
+          await markReady(r.pr!);
+          log(`${tag}: marked ${r.pr} ready, waiting for CI`);
+        }
         while (true) {
           const sha = (await run(['git', 'rev-parse', 'HEAD'], r.worktree)).trim();
           r = saveRun({ ...r, note: 'Waiting for CI.' });
@@ -346,19 +377,30 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
       }
       return { ...out, ci: stats };
     };
-    const timer = setInterval(push, 60_000);
-    const { code, quiet } = await runClaude(s, claudeArgs(s, prompt, r.sessionId, resume), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid, note: 'Working.' }))).finally(() => clearInterval(timer));
-    await push();
-    let result = parseResult(await readOut(code, quiet));
-    if (r.kind === 'bug' && result.status === 'done') {
-      const changed = (await run(['git', 'diff', '--name-only', `origin/${s.repos[issue.repo].base}...HEAD`], r.worktree)).split('\n').filter(Boolean);
-      const problem = proofProblem(result, changed);
-      if (problem) throw new Error(`it called the bug fixed without showing it: ${problem}`);
+    let result: Result;
+    if (fix) {
+      const items = fixItems(fix.fix);
+      log(`${tag}: fix request on ${fix.pr}, ${items.length} item${items.length === 1 ? '' : 's'}`);
+      const { next, fixed, declined } = await fixRound(items, `You asked for ${items.length} change${items.length === 1 ? '' : 's'} on this PR.`, 'Answers to your fix request:', 'How to do it', !!before && started);
+      result = { ...next, review: { rounds: 1, found: items.length, fixed, declined } };
+      // CI only runs on a ready PR; a draft you asked fixes on stays a draft.
+      if (result.status === 'done' && s.ci && !fix.draft) result = await ciAndFix(result, false);
+    } else {
+      const timer = setInterval(push, 60_000);
+      const { code, quiet } = await runClaude(s, claudeArgs(s, prompt, r.sessionId, resume), r.worktree, dir, (pid) => (r = saveRun({ ...r, pid, note: 'Working.' }))).finally(() => clearInterval(timer));
+      await push();
+      result = parseResult(await readOut(code, quiet));
+      if (r.kind === 'bug' && result.status === 'done') {
+        const changed = (await run(['git', 'diff', '--name-only', `origin/${s.repos[issue.repo].base}...HEAD`], r.worktree)).split('\n').filter(Boolean);
+        const problem = proofProblem(result, changed);
+        if (problem) throw new Error(`it called the bug fixed without showing it: ${problem}`);
+      }
+      if (r.pr && result.status === 'done' && s.repos[issue.repo].review) result = await reviewAndFix(result);
+      if (r.pr && result.status === 'done' && s.ci) result = await ciAndFix(result);
+      if (r.pr && result.status === 'done') await editBody(r.pr, prBody(issue, result));
     }
-    if (r.pr && result.status === 'done' && s.repos[issue.repo].review) result = await reviewAndFix(result);
-    if (r.pr && result.status === 'done' && s.ci) result = await ciAndFix(result);
-    if (r.pr && result.status === 'done') await editBody(r.pr, prBody(issue, result));
-    await comment(issue.url, resultComment(result, branch, r.pr));
+    // A fix request is answered where you asked it, on the PR.
+    await comment(fix ? fix.pr : issue.url, fix && result.status === 'done' ? fixComment(result) : resultComment(result, branch, r.pr));
     await moveLabel(issue, s.working, result.status === 'blocked' ? s.blocked : null, all);
     await projectStatus(s, issue, result.status, log);
     r = saveRun({ ...r, pid: null, state: result.status, note: result.status === 'blocked' ? result.question! : result.summary });

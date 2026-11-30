@@ -1,4 +1,4 @@
-import { MARK, type Issue } from './github';
+import { MARK, type FixPR, type Issue } from './github';
 import type { Run } from './runs';
 
 /**
@@ -42,5 +42,20 @@ export function orphaned(working: Issue[], runs: Map<string, Run>, running: Set<
   return working.filter((i) => {
     const run = runs.get(i.url);
     return run && run.state === 'working' && !running.has(i.url) && !(run.pid && alive(run.pid));
+  });
+}
+
+/**
+ * Where a fix request on one of your PRs runs: the issue run that opened the PR, so it keeps that run's branch,
+ * worktree and session, or else the PR itself. Fork PRs and ones already being worked are skipped.
+ */
+export function fixTargets(prs: FixPR[], runs: Run[], running: Set<string>): { pr: FixPR; issue: Issue }[] {
+  return prs.flatMap((pr) => {
+    if (pr.fork) return [];
+    const run = runs.find((r) => r.pr === pr.url);
+    const issue: Issue = run
+      ? { url: run.url, repo: run.repo, number: run.number, title: run.title, labels: [], createdAt: run.startedAt }
+      : { url: pr.url, repo: pr.repo, number: pr.number, title: pr.title, labels: [], createdAt: '' };
+    return running.has(issue.url) ? [] : [{ pr, issue }];
   });
 }
