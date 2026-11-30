@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, openSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, type Settings } from './config';
-import { comment, editBody, moveLabel, openDraft, type Issue } from './github';
+import { comment, editBody, moveLabel, openDraft, setStatus, type Issue } from './github';
 import { encodeResult, parseResult, RESULT_INSTRUCTIONS, type Result } from './result';
 import { BUG_RULES, kindOf, proofProblem } from './route';
 import { loadRun, runDir, runKey, saveRun, type Run } from './runs';
@@ -58,6 +58,17 @@ export async function removeWorktree(s: Settings, r: Run): Promise<void> {
   const repo = s.repos[r.repo];
   if (!repo) return;
   await run(['git', 'worktree', 'remove', r.worktree], repo.checkout);
+}
+
+/** Moves the issue's Status on its GitHub projects to the one configured for `state`. A failure is logged and
+ * never stops the run, since the labels are what the runner itself goes by. */
+export async function projectStatus(s: Pick<Settings, 'projectStatus'>, issue: Pick<Issue, 'url' | 'repo' | 'number'>, state: 'working' | 'blocked' | 'done', log: (m: string) => void) {
+  const want = s.projectStatus[state];
+  if (!want) return;
+  await setStatus(issue.url, want).then(
+    (moved) => moved.length && log(`${issue.repo}#${issue.number}: ${moved.join(', ')}`),
+    (e) => log(`${issue.repo}#${issue.number}: couldn't set project status "${want}", ${(e as Error).message}`),
+  );
 }
 
 /** The claude command for a run, with the runner's own guard rails: it never pushes or opens PRs itself. */
@@ -214,6 +225,7 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
     if (r.pr && result.status === 'done') await editBody(r.pr, prBody(issue, result));
     await comment(issue.url, resultComment(result, branch, r.pr));
     await moveLabel(issue, s.working, result.status === 'blocked' ? s.blocked : null, all);
+    await projectStatus(s, issue, result.status, log);
     r = saveRun({ ...r, pid: null, state: result.status, note: result.status === 'blocked' ? result.question! : result.summary });
     log(`${tag}: ${result.status}`);
   } catch (e) {
@@ -225,6 +237,7 @@ export async function work(s: Settings, issue: Issue, log: (m: string) => void, 
     // Blocked, so it shows on Today as something to look at rather than vanishing.
     await comment(issue.url, `**The agent stopped:** ${why}.\n\nIts log is in \`${dir}\` on the machine running gh-runner. Reply here to have it pick up where it stopped, or swap \`${s.blocked}\` for \`${s.ready}\` to start over on the same branch.`).catch(() => {});
     await moveLabel(issue, s.working, s.blocked, all).catch(() => {});
+    await projectStatus(s, issue, 'blocked', log);
   }
   return r;
 }

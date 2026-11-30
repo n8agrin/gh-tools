@@ -20,6 +20,7 @@ You need [Bun](https://bun.sh), the [GitHub CLI](https://cli.github.com) logged 
 - `pollSeconds`: how often it looks (default 60).
 - Per repo, `prompt` is the prompt file the agent gets (default `prompts/fix.md`; `prompts/deep-fix.md` runs `/nate-deep-fix-issue` then `/humanize`), and `worktree` is how to make the worktree, run in your checkout with `{path}`, `{branch}` and `{base}` filled in. For omni: `["bin/worktree-new.mts", "{path}", "origin/{base}", "-b", "{branch}"]`.
 - Per repo, `bugLabels` are the labels that make an issue a bug (default `["bug"]`). See "Bugs go red, then green".
+- `projectStatus`: the Status to set on each GitHub project the issue is on, per agent state: `working`, `blocked`, `done`. Default `{"working": "In progress"}`. Each project's own option is matched by name, ignoring case and emoji, and a project with no such option is left alone. Writing needs the project scope: run `gh auth refresh -s project` once.
 - `branchPrefix` (default `agent/`), `model` (passed on every run), `permissionMode` (default `auto`) and `silenceMinutes` (default 30: a run with no output that long is stopped).
 
 Only open issues **assigned to you** in those repos are picked up, oldest first.

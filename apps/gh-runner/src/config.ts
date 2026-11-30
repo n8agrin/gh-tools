@@ -47,9 +47,12 @@ export interface Config {
   permissionMode?: string;
   /** Minutes with no output before a run counts as stuck and is stopped. Default 30. */
   silenceMinutes?: number;
+  /** The Status to set on each GitHub project the issue is on, by agent state, matched to the project's own option
+   * names ignoring case and emoji. A state left out leaves Status alone. Default {"working": "In progress"}. */
+  projectStatus?: { working?: string; blocked?: string; done?: string };
 }
 
-export type Settings = Required<Omit<Config, 'repos' | 'model'>> & { model: string | null; repos: Record<string, Required<Omit<Repo, 'worktree'>> & { worktree: string[] | null }> };
+export type Settings = Required<Omit<Config, 'repos' | 'model' | 'projectStatus'>> & { model: string | null; projectStatus: { working?: string; blocked?: string; done?: string }; repos: Record<string, Required<Omit<Repo, 'worktree'>> & { worktree: string[] | null }> };
 
 /** The config with every default filled in and every path expanded. */
 export function settle(c: Config): Settings {
@@ -73,6 +76,7 @@ export function settle(c: Config): Settings {
     model: c.model ?? null,
     permissionMode: c.permissionMode ?? 'auto',
     silenceMinutes: c.silenceMinutes ?? 30,
+    projectStatus: c.projectStatus ?? { working: 'In progress' },
   };
 }
 

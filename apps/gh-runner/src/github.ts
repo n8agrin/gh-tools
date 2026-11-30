@@ -116,3 +116,59 @@ export async function prState(url: string): Promise<string> {
 export async function editBody(url: string, body: string) {
   await gh(['pr', 'edit', url, '--body-file', '-'], body);
 }
+
+/** One issue's place on a GitHub project: the item, and the project's Status field with its options. */
+export interface ProjectItem {
+  itemId: string;
+  projectId: string;
+  title: string;
+  status: string | null;
+  field: { id: string; options: { id: string; name: string }[] } | null;
+}
+
+const ITEMS = `
+query($url: URI!) {
+  resource(url: $url) {
+    ... on Issue {
+      projectItems(first: 20) {
+        nodes {
+          id
+          project { id title field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } }
+          fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        }
+      }
+    }
+  }
+}`;
+
+/** Names match ignoring case, spaces, punctuation and emoji, so "In progress" finds "🏗 In Progress". */
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Exported for tests: the Status changes that put each project the issue is on at `want`. A project with no
+ * Status field, or no option by that name, is left alone, as is one already there. */
+export function statusMoves(items: ProjectItem[], want: string) {
+  return items.flatMap((i) => {
+    const option = i.field?.options.find((o) => norm(o.name) === norm(want));
+    if (!i.field || !option || (i.status && norm(i.status) === norm(want))) return [];
+    return [{ projectId: i.projectId, itemId: i.itemId, fieldId: i.field.id, optionId: option.id, title: i.title, name: option.name }];
+  });
+}
+
+/** Sets the issue's Status on every GitHub project it's on that has that option, and returns the projects it moved.
+ * Writing needs the `project` scope (`gh auth refresh -s project`). */
+export async function setStatus(url: string, want: string): Promise<string[]> {
+  const data = JSON.parse(await gh(['api', 'graphql', '-f', `query=${ITEMS}`, '-f', `url=${url}`])).data;
+  const items: ProjectItem[] = (data.resource?.projectItems?.nodes ?? []).filter((n: any) => n?.project).map((n: any) => ({
+    itemId: n.id,
+    projectId: n.project.id,
+    title: n.project.title,
+    status: n.fieldValueByName?.name ?? null,
+    field: n.project.field?.id ? { id: n.project.field.id, options: n.project.field.options ?? [] } : null,
+  }));
+  const moves = statusMoves(items, want);
+  for (const m of moves) {
+    const mutation = `mutation { updateProjectV2ItemFieldValue(input: { projectId: ${JSON.stringify(m.projectId)}, itemId: ${JSON.stringify(m.itemId)}, fieldId: ${JSON.stringify(m.fieldId)}, value: { singleSelectOptionId: ${JSON.stringify(m.optionId)} } }) { projectV2Item { id } } }`;
+    await gh(['api', 'graphql', '-f', `query=${mutation}`]);
+  }
+  return moves.map((m) => `${m.title}: ${m.name}`);
+}
