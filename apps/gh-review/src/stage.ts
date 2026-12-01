@@ -19,14 +19,49 @@ export interface Stage {
   findings: number;
   /** A bug pass happened, but on an older head. */
   stalePass: boolean;
+  /** relay's risk tier from its relay:risk-* label, when it has one. */
+  risk?: Tier;
+  /** Approved once, waiting for the second approval relay's high tier needs. */
+  secondApproval?: boolean;
+}
+
+export type Tier = 'low' | 'medium' | 'high';
+
+/** What relay's labels say about a PR. relay (n8agrin/relay) keeps at most one label per family; its own docs/SPEC.md lists them. */
+export interface Relay {
+  risk?: Tier;
+  reviewing: boolean;
+  clean: boolean;
+  stuck: boolean;
+  securityOpen: boolean;
+  needsHuman: boolean;
+  mergeReady: boolean;
+}
+
+const RISK: Tier[] = ['low', 'medium', 'high'];
+
+/** Reads relay's labels. Two risk labels can only mean one was added by hand, so the riskier one stands. */
+export function relayOf(labels: string[]): Relay {
+  const has = (l: string) => labels.includes(`relay:${l}`);
+  let risk: Tier | undefined;
+  for (const t of RISK) if (has(`risk-${t}`)) risk = t;
+  return {
+    risk,
+    reviewing: has('reviewing'),
+    clean: has('review-clean'),
+    stuck: has('review-stuck'),
+    securityOpen: has('security-open'),
+    needsHuman: has('needs-human'),
+    mergeReady: has('merge-ready'),
+  };
 }
 
 /** Left to right, which is how the board lays them out. Ship is last: it's where a PR leaves the board. */
 export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
   { key: 'waiting', label: 'Waiting', rule: 'bug pass done, on reviewers, CI or a draft' },
-  { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, or changes requested' },
-  { key: 'ship', label: 'Ship', rule: 'approved, CI green, nothing in the way' },
+  { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
+  { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay merge-ready, nothing in the way' },
 ];
 
 /** What the review runs kept here say about one PR's bug passes. */
@@ -41,23 +76,43 @@ export interface HuntEvidence {
   labelled: boolean;
 }
 
-type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'>;
+type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'> & { labels?: string[]; approvals?: number };
 
 const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'pending' ? 'CI still running' : ci === 'failure' ? 'CI red' : 'no CI');
 
 /** The stage, from the PR as GitHub shows it and the bug passes kept here. Pure, so the rules are easy to test. */
 export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
-  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && ev.passBefore };
-  const passed = ev.labelled || ev.passOnHead;
-  const blocked = pr.ci === 'failure' ? 'CI is failing' : pr.mergeable === 'CONFLICTING' ? 'It conflicts with its base' : pr.reviewDecision === 'CHANGES_REQUESTED' ? 'Changes were requested' : null;
+  const relay = relayOf(pr.labels ?? []);
+  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, ...(relay.risk ? { risk: relay.risk } : {}) };
+  // relay's clean review counts as a bug pass, like the reviewed label.
+  const passed = ev.labelled || ev.passOnHead || relay.clean;
+  const blocked =
+    pr.ci === 'failure'
+      ? 'CI is failing'
+      : pr.mergeable === 'CONFLICTING'
+        ? 'It conflicts with its base'
+        : pr.reviewDecision === 'CHANGES_REQUESTED'
+          ? 'Changes were requested'
+          : relay.securityOpen
+            ? 'relay found a security problem'
+            : relay.stuck
+              ? 'relay review stopped at its round cap, so the approach needs a rethink'
+              : null;
   if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
-  if (!pr.isDraft && pr.reviewDecision === 'APPROVED') return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
+  if (!pr.isDraft && relay.mergeReady) return { ...base, key: 'ship', next: 'merge', why: `relay says merge-ready: approved on the head, ${ciWord(pr.ci)}, review clean. It can merge now.` };
+  if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
+    // GitHub's approval may be one person's; relay's high tier needs two on the head.
+    if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: 'Approved, but relay rates it high risk, which needs a second approval.' };
+    return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
+  }
+  if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
   if (!passed) return { ...base, key: 'hunt', next: 'hunt', why: ev.passBefore ? 'The last bug pass was on an older head.' : 'No bug pass yet.' };
   // Findings don't hold a PR back here: they're on the PR for Claude's auto fix, so the count just rides on the card.
   const open = base.findings ? ` ${base.findings === 1 ? '1 finding' : `${base.findings} findings`} from the bug pass on this head.` : '';
-  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `Waiting on ${pr.waitingOn.join(', ')}.${open}` };
-  if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: `Draft, ${ciWord(pr.ci)}.${open}` };
-  return { ...base, key: 'waiting', next: 'nudge', why: `Bug pass done, nobody asked to review it yet.${open}` };
+  const test = relay.needsHuman ? 'Ready for you to test. ' : '';
+  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `${test}Waiting on ${pr.waitingOn.join(', ')}.${open}` };
+  if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: `${test}Draft, ${ciWord(pr.ci)}.${open}` };
+  return { ...base, key: 'waiting', next: 'nudge', why: `${test}Bug pass done, nobody asked to review it yet.${open}` };
 }
 
 /** Steps that count as a bug pass: checks that write findings, and the toolkit's own Check. */

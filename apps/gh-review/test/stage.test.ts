@@ -60,3 +60,20 @@ test('evidence comes from the newest finished findings step on the current head'
   // A run still going, or one that failed, is not a pass.
   expect(huntEvidence({ headSha: 'new', labels: ['bug-pass'] }, [review(4, 'new', [{ key: 'bughunt', status: 'running' }])], ['bughunt'], 'bug-pass', () => 0)).toEqual({ passOnHead: false, passBefore: false, findings: 0, labelled: true });
 });
+
+test("relay's labels: risk on the card, its blockers, its clean review as a pass, merge-ready as ship", () => {
+  const relay = (...labels: string[]) => pr({ labels: labels.map((l) => `relay:${l}`) } as any);
+  expect(stageOf(relay('risk-medium'), clean).risk).toBe('medium');
+  // A risk label added by hand can't lower the tier.
+  expect(stageOf(relay('risk-low', 'risk-high'), clean).risk).toBe('high');
+  expect(stageOf(relay('security-open'), clean)).toMatchObject({ key: 'blocked', why: expect.stringContaining('security') });
+  expect(stageOf(relay('review-stuck'), clean).key).toBe('blocked');
+  expect(stageOf(relay('review-clean'), ev())).toMatchObject({ key: 'waiting' });
+  expect(stageOf(relay('reviewing'), clean)).toMatchObject({ key: 'hunt', why: expect.stringContaining('loop is running') });
+  expect(stageOf(relay('merge-ready'), clean)).toMatchObject({ key: 'ship', next: 'merge' });
+  expect(stageOf(relay('needs-human'), clean).why).toStartWith('Ready for you to test.');
+  // GitHub's approval isn't enough for relay's high tier.
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean)).toMatchObject({ key: 'waiting', secondApproval: true, why: expect.stringContaining('second approval') });
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 2 }, clean).key).toBe('ship');
+  expect(stageOf({ ...relay('risk-high', 'merge-ready'), reviewDecision: 'APPROVED' }, clean).key).toBe('ship');
+});
