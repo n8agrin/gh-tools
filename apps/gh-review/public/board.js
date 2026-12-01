@@ -102,6 +102,7 @@ function note(p) {
   const bits = [];
   if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'relay');
   else if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
+  else if (s.secondApproval) bits.push('needs a second approval');
   else if (s.key === 'waiting') bits.push(p.waitingOn.length ? `on ${p.waitingOn.join(', ')}` : p.isDraft ? 'draft' : 'nobody asked');
   else if (s.key === 'ship') bits.push('approved');
   if (s.findings) bits.push(plural(s.findings, 'finding'));

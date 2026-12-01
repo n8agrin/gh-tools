@@ -73,6 +73,7 @@ test("relay's labels: risk on the card, its blockers, its clean review as a pass
   expect(stageOf(relay('merge-ready'), clean)).toMatchObject({ key: 'ship', next: 'merge' });
   expect(stageOf(relay('needs-human'), clean).why).toStartWith('Ready for you to test.');
   // GitHub's approval isn't enough for relay's high tier.
-  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED' }, clean)).toMatchObject({ key: 'waiting', why: expect.stringContaining('second approval') });
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean)).toMatchObject({ key: 'waiting', secondApproval: true, why: expect.stringContaining('second approval') });
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 2 }, clean).key).toBe('ship');
   expect(stageOf({ ...relay('risk-high', 'merge-ready'), reviewDecision: 'APPROVED' }, clean).key).toBe('ship');
 });

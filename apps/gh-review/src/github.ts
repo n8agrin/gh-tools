@@ -16,6 +16,8 @@ export interface ReviewPR {
   ci: 'success' | 'failure' | 'pending' | null;
   /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or null when the repo doesn't require reviews. */
   reviewDecision: string | null;
+  /** People with write access whose latest review approved the head commit. relay's high tier needs two. */
+  approvals?: number;
   /** "direct" when you were asked by name, otherwise the team slugs that pulled you in. */
   requestedVia: 'direct' | string[];
   /** When the request that put this in front of you was made; falls back to when the PR opened. */
@@ -81,7 +83,8 @@ const PR_FIELDS = `
   viewerLatestReview { state submittedAt }
   baseRefName headRefName headRefOid
   repository { nameWithOwner defaultBranchRef { name } }
-  labels(first: 10) { nodes { name } }
+  labels(first: 100) { nodes { name } }
+  latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state commit { oid } } }
   comments { totalCount }
   stackEntry { position }
   stack {
@@ -149,6 +152,7 @@ export function toPR(n: any, viewer: string): ReviewPR {
     labels: n.labels.nodes.map((l: any) => l.name),
     ci: CI[n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? ''] ?? null,
     reviewDecision: n.reviewDecision ?? null,
+    approvals: (n.latestOpinionatedReviews?.nodes ?? []).filter((r: any) => r.state === 'APPROVED' && r.commit?.oid === n.headRefOid).length,
     requestedVia: direct ? 'direct' : teams,
     requestedAt: asked?.createdAt ?? n.createdAt,
     createdAt: n.createdAt,

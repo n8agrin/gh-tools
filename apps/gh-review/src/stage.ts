@@ -21,6 +21,8 @@ export interface Stage {
   stalePass: boolean;
   /** relay's risk tier from its relay:risk-* label, when it has one. */
   risk?: Tier;
+  /** Approved once, waiting for the second approval relay's high tier needs. */
+  secondApproval?: boolean;
 }
 
 export type Tier = 'low' | 'medium' | 'high';
@@ -74,7 +76,7 @@ export interface HuntEvidence {
   labelled: boolean;
 }
 
-type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'> & { labels?: string[] };
+type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'> & { labels?: string[]; approvals?: number };
 
 const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'pending' ? 'CI still running' : ci === 'failure' ? 'CI red' : 'no CI');
 
@@ -99,8 +101,8 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
   if (!pr.isDraft && relay.mergeReady) return { ...base, key: 'ship', next: 'merge', why: `relay says merge-ready: approved on the head, ${ciWord(pr.ci)}, review clean. It can merge now.` };
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
-    // GitHub's one approval doesn't cover relay's high tier, which needs two.
-    if (relay.risk === 'high') return { ...base, key: 'waiting', next: 'nudge', why: 'Approved, but relay rates it high risk, which needs a second approval.' };
+    // GitHub's approval may be one person's; relay's high tier needs two on the head.
+    if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: 'Approved, but relay rates it high risk, which needs a second approval.' };
     return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
   }
   if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
