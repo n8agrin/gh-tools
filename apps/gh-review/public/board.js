@@ -300,7 +300,7 @@ function openPage(p = current()) {
 
 function openGitHub(p = current()) {
   if (!p) return;
-  openLink(p.url, post);
+  openLink(p.url);
   say(`Opened #${p.number} on GitHub`);
 }
 

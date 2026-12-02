@@ -1903,7 +1903,7 @@ async function setColor(color) {
 }
 
 // o opens the file you're on, or the PR from anywhere else.
-const openGitHub = () => openLink(state.cur === 'brief' || state.cur === 'done' ? url : fileUrl(state.cur), post);
+const openGitHub = () => openLink(state.cur === 'brief' || state.cur === 'done' ? url : fileUrl(state.cur));
 const askHere = () => (state.cur !== 'brief' && state.cur !== 'done' && !window.getSelection()?.toString().trim() ? chat.open(`About ${state.cur}: `) : chat.open());
 
 function toggleMd() {
@@ -2048,7 +2048,7 @@ document.addEventListener('keydown', (e) => {
 const pending = sessionStorage.getItem('toast');
 status(pending ?? 'Read the brief first, then work down the list');
 if (pending) sessionStorage.removeItem('toast');
-$('#github').addEventListener('click', (e) => (e.preventDefault(), openLink(url, post)));
+$('#github').addEventListener('click', (e) => (e.preventDefault(), openLink(url)));
 $('#theme').addEventListener('click', toggleTheme);
 drawTheme();
 $('#font').addEventListener('click', nextFont);

@@ -1,7 +1,7 @@
 // Today: everything where you hold the ball, one row each, most-waited-on first. The server builds
 // the bands (src/today.ts); this page draws them and turns each row's one main button into a click or a key.
 
-import { isRemote, openLink } from './open.js';
+import { openLink } from './open.js';
 
 const state = {
   bands: [],
@@ -240,7 +240,7 @@ function openPage(r = current()) {
 
 function openGitHub(r = current()) {
   if (!r) return;
-  openLink(r.url, post);
+  openLink(r.url);
   say(`Opened ${ref(r)} on GitHub`);
 }
 
@@ -259,10 +259,8 @@ async function openThread(r = current()) {
   if (!r?.thread) return;
   drop(r);
   say(`Opened ${ref(r)} and marked it read`);
-  // From another device the page opens the link itself; the server only marks it read.
-  const here = isRemote(location.hostname);
-  if (here) window.open(r.url, '_blank', 'noopener');
-  const res = await post('/api/mentions/read', { id: r.thread, open: !here });
+  openLink(r.url);
+  const res = await post('/api/mentions/read', { id: r.thread });
   if (res.error) say(res.error);
 }
 
@@ -271,7 +269,7 @@ async function setAside(r = current()) {
   if (r.thread) {
     drop(r);
     say(`Marked ${ref(r)} read`);
-    const res = await post('/api/mentions/read', { id: r.thread, open: false });
+    const res = await post('/api/mentions/read', { id: r.thread });
     return res.error && say(res.error);
   }
   drop(r);

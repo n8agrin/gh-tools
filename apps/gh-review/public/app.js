@@ -590,7 +590,7 @@ function openPage(p = current()) {
 
 function open(p = current()) {
   if (!p) return;
-  openLink(p.url, post);
+  openLink(p.url);
   say(`Opened #${p.number} on GitHub`);
 }
 
@@ -825,7 +825,7 @@ $('#side').addEventListener('click', () => setSide(state.railSide === 'left' ? '
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#list').addEventListener('click', (e) => {
   const gh = e.target.closest('[data-open]');
-  if (gh) return e.preventDefault(), openLink(gh.dataset.open, post);
+  if (gh) return e.preventDefault(), openLink(gh.dataset.open);
   const r = e.target.closest('.row');
   if (!r) return;
   if (e.target.closest('[data-pick]')) return togglePick(r.dataset.url);
