@@ -183,11 +183,6 @@ const server = Bun.serve({
         const refused = refusePost(req.headers);
         if (refused) return json({ error: refused }, 403);
         const body = await req.json();
-        if (pathname === '/api/open') {
-          if (!/^https:\/\/github\.com\//.test(body.url)) return json({ error: 'not a GitHub URL' }, 400);
-          await openInBrowser(body.url);
-          return json({ ok: true });
-        }
         if (pathname === '/api/done') {
           const pr = cachedQueue()?.prs.find((p) => p.url === body.url) ?? listDone().find((d) => d.pr.url === body.url)?.pr;
           if (body.done && !pr) return json({ error: 'unknown PR' }, 400);
@@ -246,10 +241,9 @@ const server = Bun.serve({
           }
         }
         if (pathname === '/api/mentions/read') {
-          // Marks a notification read on GitHub, only after you open it or set it aside on Today.
+          // Marks a notification read on GitHub, only after you open it or set it aside on Today. The page opens it.
           const m = cachedMentions().find((x) => x.id === String(body.id ?? ''));
           if (!m) return json({ error: 'unknown notification' }, 400);
-          if (body.open) await openInBrowser(m.url);
           await markThreadRead(m.id);
           saveMentions(cachedMentions().filter((x) => x.id !== m.id));
           return json({ ok: true });

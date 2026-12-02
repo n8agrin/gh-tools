@@ -65,12 +65,6 @@ function age(iso) {
 const kilo = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const avatar = (login, size = 48) => `background-image:url(https://github.com/${encodeURIComponent(login)}.png?size=${size})`;
 
-// "feat(api): do a thing" shows as "do a thing", with "feat(api)" in the panel.
-function splitTitle(title) {
-  const m = title.match(/^(\w+(?:\([^)]*\))?!?):\s*(.+)$/);
-  return m ? { kind: m[1], subject: m[2] } : { kind: '', subject: title };
-}
-
 // Mirrors parsePRRef in src/github.ts: a PR link, owner/repo#123, or a bare number in your default repo.
 function importRef(text) {
   const t = text.trim();
@@ -192,7 +186,6 @@ function livebar(p) {
 }
 
 function row(p, stack) {
-  const { subject } = splitTitle(p.title);
   const sig = signalOf(p);
   const st = flags(p);
   const picked = state.picked.includes(p.url);
@@ -207,7 +200,7 @@ function row(p, stack) {
   <div class="row grid${picked ? ' picked' : ''}${isSkipped(p) ? ' aside' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${p.url === state.selected}">
     <span class="check" title="Select  space" data-pick>${picked ? '✓' : ''}</span>
     <span class="av" title="@${esc(p.author)}" style="${avatar(p.author)}"></span>
-    <span class="pr">${badge}<span class="subject ell" title="${esc(p.title)}">${esc(subject)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}</span>
+    <span class="pr">${badge}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}</span>
     <span class="status ell${busy(p) ? ' busy' : ''}" title="${esc(st.join(' · '))}">${state.live[p.url] ? '<i class="spin"></i>' : ''}${esc(st.join(' · ') || '—')}${livebar(p)}</span>
     <span class="cm r">${p.comments ?? 0}</span>
     <span class="size r mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span>
@@ -297,15 +290,13 @@ function inspector(v) {
   if (multi) {
     const rows = state.picked.map((u) => state.prs.find((x) => x.url === u)).filter(Boolean);
     return `<section class="insp"><div class="top cap"><span>${state.picked.length} selected</span><span class="mono">esc clears</span></div>
-      <div class="picks">${rows.map((x) => `<span><span class="mono">#${x.number}</span><span class="ell">${esc(splitTitle(x.title).subject)}</span></span>`).join('')}</div>${buttons}</section>`;
+      <div class="picks">${rows.map((x) => `<span><span class="mono">#${x.number}</span><span class="ell">${esc(x.title)}</span></span>`).join('')}</div>${buttons}</section>`;
   }
   if (!p) return `<section class="insp"><div class="top cap"><span>Selected</span></div><div class="status">Nothing selected</div></section>`;
-  const { kind, subject } = splitTitle(p.title);
   const sig = signalOf(p);
   const stack = v.stacks.get(p.url);
   const ci = CI[p.ci];
   const facts = [
-    kind && ['Type', `<span class="mono">${esc(kind)}</span>`],
     [p.done ? 'Done' : 'Asked', `${age(p.done ? p.done.doneAt : p.requestedAt)} ago`],
     ['Size', `<span class="mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span> <span class="status">${plural(p.changedFiles, 'file')}</span>`],
     ['CI', `<span class="ci ${p.ci ?? ''}" style="display:inline">${ci?.[1] ?? 'none'}</span>`],
@@ -317,7 +308,7 @@ function inspector(v) {
   ].filter(Boolean);
   const color = sig && `${sig.color[0].toUpperCase()}${sig.color.slice(1)}`;
   return `<section class="insp"><div class="top cap"><span>Selected</span><span class="mono">${esc(p.repo.split('/')[1])}#${p.number}</span></div>
-    <span class="subject">${esc(subject)}</span>
+    <span class="subject">${esc(p.title)}</span>
     <span class="who"><span class="av" style="${avatar(p.author, 40)}"></span><span>@${esc(p.author)}</span></span>
     ${sig ? `<div class="signal ${sig.color}${sig.stale ? ' stale' : ''}" title="${sig.stale ? 'from a run on an older commit' : ''}">${laneOf(p) && !state.reviews[p.url]?.override ? esc(sig.reason) : `${color}${sig.reason ? ` · ${esc(sig.reason)}` : ''}`}</div>` : ''}
     ${laneOf(p)?.decisions.length ? `<ol class="asks">${laneOf(p).decisions.map((q) => `<li>${esc(q)}</li>`).join('')}</ol>` : ''}
@@ -599,7 +590,7 @@ function openPage(p = current()) {
 
 function open(p = current()) {
   if (!p) return;
-  openLink(p.url, post);
+  openLink(p.url);
   say(`Opened #${p.number} on GitHub`);
 }
 
@@ -834,7 +825,7 @@ $('#side').addEventListener('click', () => setSide(state.railSide === 'left' ? '
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#list').addEventListener('click', (e) => {
   const gh = e.target.closest('[data-open]');
-  if (gh) return e.preventDefault(), openLink(gh.dataset.open, post);
+  if (gh) return e.preventDefault(), openLink(gh.dataset.open);
   const r = e.target.closest('.row');
   if (!r) return;
   if (e.target.closest('[data-pick]')) return togglePick(r.dataset.url);

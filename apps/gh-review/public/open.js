@@ -1,11 +1,9 @@
-// Opening a link. On the machine that runs gh-review, the server opens it in the browser your config
-// names. From any other device (a phone reaching a home box), the page opens it in a new tab here.
-const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
+// GitHub links open in one tab of their own, reused by every link from every page. Put that tab in a
+// Chrome split view beside gh-review and each `o` loads the PR there. The tab is found by its name,
+// which needs the opener link, so no 'noopener' (the target is always github.com).
+export const GITHUB_TAB = 'gh-review-github';
 
-export const isRemote = (hostname) => !LOCAL.includes(hostname);
-
-/** Open a GitHub link where you are. `post` is the page's own JSON POST helper. */
-export function openLink(url, post, hostname = location.hostname) {
-  if (isRemote(hostname)) return void window.open(url, '_blank', 'noopener');
-  return post('/api/open', { url });
+/** Open a GitHub link in the shared GitHub tab, from a key press or click. */
+export function openLink(url) {
+  window.open(url, GITHUB_TAB);
 }

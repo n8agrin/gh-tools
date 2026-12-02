@@ -35,7 +35,7 @@ tailscale serve --bg 4790
 
 That prints an `https://<box>.<tailnet>.ts.net` address that only your devices can open. Anyone who can open it can do everything gh-review can do as you, so don't use `tailscale funnel`, and don't bind gh-review to a public address.
 
-From another device, links to GitHub open in that device's browser instead of the box's.
+Links to GitHub open in the browser showing the page, so from another device they open there, not on the box.
 
 If you put a different proxy in front, it has to pass the `Host` header through unchanged (nginx: `proxy_set_header Host $host;`). gh-review only takes a button press from a page whose address matches the `Host` it was asked for, and `tailscale serve` keeps that header. A proxy that rewrites it to `localhost:4790` makes every button answer "refused a request from …".
 

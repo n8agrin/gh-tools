@@ -202,7 +202,8 @@ export interface MyQueue {
   prs: MyPR[];
 }
 
-// Merged and closed PRs drop out on their own, which is what "done" means for your own PRs.
+// Merged and closed PRs drop out, which is what "done" means for your own PRs. The search index
+// lags a merge by minutes, so fetchMine also checks each PR's own state.
 const MINE = 'is:pr is:open archived:false author:@me sort:updated-desc';
 
 // GitHub answers a 100-PR search with these fields with a 502 after about 10 seconds, so ask in pages.
@@ -246,7 +247,7 @@ export async function fetchMine(): Promise<MyQueue> {
     ? [{ viewer: data.viewer.login, nodes: data.search.nodes }, { nodes: [] }]
     : await Promise.all([searchPages(`${MINE} draft:false`), searchPages(`${MINE} draft:true`)]);
   const viewer = ready.viewer;
-  const prs = [...ready.nodes, ...drafts.nodes].filter((n: any) => n?.number).map((n: any) => toMine(n, viewer));
+  const prs = [...ready.nodes, ...drafts.nodes].filter((n: any) => n?.number).map((n: any) => toMine(n, viewer)).filter((p) => p.state === 'OPEN');
   return { viewer, fetchedAt: new Date().toISOString(), prs };
 }
 
