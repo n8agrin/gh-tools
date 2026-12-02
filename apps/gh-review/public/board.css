@@ -2,7 +2,8 @@
    decides the stage; the button on a card is how it moves. Colors and type come from queue.css. */
 /* queue.css orders main after the panel; there is no panel here, so main goes back above the footer. */
 .board main { order: 0; flex: 1; min-height: 0; padding: 14px 20px 0; overflow: auto; scrollbar-width: thin; }
-.cols { display: grid; grid-template-columns: repeat(6, minmax(190px, 1fr)); gap: 12px; min-height: 100%; }
+/* One equal column per stage, however many stages there are, filling the width. */
+.cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 1fr); gap: 12px; min-height: 100%; }
 .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-bottom: 16px; }
 .colh { display: flex; flex-direction: column; gap: 3px; padding: 0 2px 8px; border-bottom: 2px solid currentColor; }
 .colh .t { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
