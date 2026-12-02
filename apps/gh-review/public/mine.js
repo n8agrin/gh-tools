@@ -40,11 +40,6 @@ function age(iso) {
   return `${Math.floor(m / 10080)}w`;
 }
 
-const splitTitle = (title) => {
-  const m = title.match(/^(\w+(?:\([^)]*\))?!?):\s*(.+)$/);
-  return m ? { kind: m[1], subject: m[2] } : { kind: '', subject: title };
-};
-
 // Set aside holds until the PR changes on GitHub, the same rule as the review queue.
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
 
@@ -91,7 +86,6 @@ const busy = (p) => !!state.live[p.url] || state.reviewing.has(p.url) || state.r
 const CI = { success: ['pass', 'passing'], failure: ['fail', 'failing'], pending: ['run', 'running'] };
 
 function row(p, stack) {
-  const { subject } = splitTitle(p.title);
   const st = flags(p);
   const ci = CI[p.ci];
   const live = state.live[p.url];
@@ -101,7 +95,7 @@ function row(p, stack) {
     <span class="check" title="Select  space" data-pick>${state.picked.includes(p.url) ? '✓' : ''}</span>
     <span class="state-dot" title="${p.isDraft ? 'Draft' : 'Ready for review'}"></span>
     <span class="repo mono" title="${esc(p.repo)}">${esc(p.repo.split('/')[1])}</span>
-    <span class="pr">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="subject ell" title="${esc(p.title)}">${esc(subject)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}</span>
+    <span class="pr">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}</span>
     <span class="status ell${busy(p) ? ' busy' : ''}" title="${esc(st.join(' · '))}">${live ? '<i class="spin"></i>' : ''}${esc(st.join(' · ') || '—')}${bar}</span>
     <span class="cm r">${p.comments ?? 0}</span>
     <span class="size r mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span>
@@ -183,14 +177,12 @@ function renderRail(v) {
     const rows = targets();
     const buttons = `<div class="actions">${actionList().map((a, i) => `<button data-act="${i}">${esc(`${a.label} (${rows.length})`)}<kbd>${esc(a.key)}</kbd></button>`).join('')}</div>`;
     insp = `<section class="insp"><div class="top cap"><span>${rows.length} selected</span><span class="mono">esc clears</span></div>
-      <dl class="facts">${rows.map((x) => `<dt class="mono">#${x.number}</dt><dd class="ell">${esc(splitTitle(x.title).subject)}</dd>`).join('')}</dl>${buttons}</section>`;
+      <dl class="facts">${rows.map((x) => `<dt class="mono">#${x.number}</dt><dd class="ell">${esc(x.title)}</dd>`).join('')}</dl>${buttons}</section>`;
   } else if (p) {
-    const { kind, subject } = splitTitle(p.title);
     const stack = v.stacks.get(p.url);
     const live = state.live[p.url];
     const facts = [
       ['State', p.isDraft ? '<span class="draft-word">Draft</span>' : 'Ready for review'],
-      kind && ['Type', `<span class="mono">${esc(kind)}</span>`],
       ['Opened', `${age(p.createdAt)} ago`],
       ['Updated', `${age(p.updatedAt)} ago`],
       isDone(p) && ['Done', `${age(state.done[p.url].doneAt)} ago, until a new commit`],
@@ -204,7 +196,7 @@ function renderRail(v) {
     ].filter(Boolean);
     const buttons = `<div class="actions">${actionList().map((a, i) => `<button data-act="${i}">${esc(a.label)}<kbd>${esc(a.key)}</kbd></button>`).join('')}</div>`;
     insp = `<section class="insp"><div class="top cap"><span>Selected</span><span class="mono">${esc(p.repo.split('/')[1])}#${p.number}</span></div>
-      <span class="subject">${esc(subject)}</span>
+      <span class="subject">${esc(p.title)}</span>
       <dl class="facts">${facts.map(([k, val]) => `<dt>${k}</dt><dd>${val}</dd>`).join('')}</dl>${buttons}</section>`;
   }
   $('#rail').innerHTML = `${insp}

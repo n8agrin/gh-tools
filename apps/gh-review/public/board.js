@@ -50,11 +50,6 @@ function age(iso) {
   return `${Math.floor(m / 10080)}w`;
 }
 
-const splitTitle = (title) => {
-  const m = title.match(/^(\w+(?:\([^)]*\))?!?):\s*(.+)$/);
-  return m ? { kind: m[1], subject: m[2] } : { kind: '', subject: title };
-};
-
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
 const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false };
 
@@ -118,7 +113,6 @@ const PRIMARY = {
 };
 
 function card(p, stack) {
-  const { subject } = splitTitle(p.title);
   const s = stageOf(p);
   const n = note(p);
   const selected = p.url === state.selected;
@@ -132,7 +126,7 @@ function card(p, stack) {
     : '';
   return `<div class="card${p.isDraft ? ' draft' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
     <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}</div>
-    <div class="ttl" title="${esc(p.title)}">${esc(subject)}</div>
+    <div class="ttl" title="${esc(p.title)}">${esc(p.title)}</div>
     <div class="m2"><span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
     ${open}
   </div>`;
