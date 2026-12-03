@@ -73,7 +73,7 @@ const relayRan = (p) => stageOf(p).relayRan || relayRun(p)?.status === 'done';
 
 const matches = (p) => {
   const q = state.filter.trim().toLowerCase();
-  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
+  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...(p.autoMerge ? ['auto-merge'] : []), ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
 };
 
 /** The columns, each with its cards in order, and the flat order the keys walk. */
@@ -153,8 +153,8 @@ function card(p, stack) {
          <div class="row2"><button data-do="page">PR page <kbd>↵</kbd></button>${s.next !== 'hunt' ? '<button data-do="review">Review <kbd>⇧R</kbd></button>' : ''}<button data-do="aside">Aside <kbd>x</kbd></button>${primary[1] !== 'o' ? '<button data-do="github">GitHub <kbd>o</kbd></button>' : ''}</div>
        </div>`
     : '';
-  return `<div class="card${p.isDraft ? ' draft' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
-    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}</div>
+  return `<div class="card${p.isDraft ? ' draft' : ''}${p.autoMerge ? ' auto' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
+    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}${p.autoMerge ? '<span class="auto-tag" title="GitHub auto-merge is on: it merges by itself once checks and reviews allow">auto-merge</span>' : ''}</div>
     <div class="ttl" title="${esc(p.title)}">${esc(p.title)}</div>
     <div class="m2"><span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
     ${open}
@@ -246,7 +246,7 @@ const KEYS = [
   [['⇧L'], "Run relay's whole pipeline on the PR, with relay in your config"],
   [['x'], 'Set the PR aside until it changes'],
   [['u'], 'Undo the last set aside'],
-  [['/'], 'Filter by title, repo, #number, stage, label or reviewer'],
+  [['/'], 'Filter by title, repo, #number, stage, label or reviewer (auto-merge finds those set to merge)'],
   [['esc'], 'Clear the filter'],
   [['v', 'm'], 'The same PRs as a list, on My PRs'],
   [['q'], 'Go to the review queue'],

@@ -94,7 +94,7 @@ function stillOnYou(pr: StagePR, relay: Relay, passed: boolean): string {
   return '';
 }
 
-type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'> & { labels?: string[]; approvals?: number };
+type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn' | 'autoMerge'> & { labels?: string[]; approvals?: number };
 
 const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'pending' ? 'CI still running' : ci === 'failure' ? 'CI red' : 'no CI');
 
@@ -117,7 +117,9 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
               ? 'relay review stopped at its round cap, so the approach needs a rethink'
               : null;
   if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
-  if (!pr.isDraft && relay.approved) return { ...base, key: 'ship', next: 'merge', why: `relay is done and the approvals are in on the head, ${ciWord(pr.ci)}. It can merge now.` };
+  // With auto-merge on, GitHub merges it by itself, so the card doesn't ask you to.
+  const ship = (why: string): Stage => (pr.autoMerge ? { ...base, key: 'ship', next: 'await', why: `${why} Auto-merge is on, so GitHub merges it once it can.` } : { ...base, key: 'ship', next: 'merge', why: `${why} It can merge now.` });
+  if (!pr.isDraft && relay.approved) return ship(`relay is done and the approvals are in on the head, ${ciWord(pr.ci)}.`);
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
     // GitHub's approval may be one person's; relay's high tier needs two on the head.
     if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) {
@@ -125,7 +127,7 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
       if (passed && outForReview(pr, relay)) return { ...base, key: 'out', next: 'await', secondApproval: true, why: `${why} Waiting on ${pr.waitingOn.join(', ')}.` };
       return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: `${why}${stillOnYou(pr, relay, passed) ? ` Still on you: ${stillOnYou(pr, relay, passed)}.` : ''}` };
     }
-    return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
+    return ship(`Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}.`);
   }
   if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
   if (!passed) return { ...base, key: 'hunt', next: 'hunt', why: ev.passBefore ? 'The last bug pass was on an older head.' : 'No bug pass yet.' };

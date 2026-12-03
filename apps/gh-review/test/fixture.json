@@ -11,8 +11,8 @@
           "title": "Fix pivot totals when a column is hidden",
           "url": "https://github.com/acme/app/pull/63901",
           "isDraft": false,
-          "createdAt": "2026-09-27T12:09:09.366Z",
-          "updatedAt": "2026-09-28T15:09:09.366Z",
+          "createdAt": "2026-12-01T18:38:01.563Z",
+          "updatedAt": "2026-12-02T21:38:01.563Z",
           "additions": 42,
           "deletions": 8,
           "changedFiles": 3,
@@ -29,6 +29,7 @@
           "comments": {
             "totalCount": 2
           },
+          "autoMergeRequest": null,
           "commits": {
             "nodes": [
               {
@@ -53,7 +54,7 @@
           "timelineItems": {
             "nodes": [
               {
-                "createdAt": "2026-09-27T14:09:09.366Z",
+                "createdAt": "2026-12-01T20:38:01.563Z",
                 "requestedReviewer": {
                   "__typename": "User",
                   "login": "n8agrin"
@@ -68,8 +69,8 @@
           "title": "Move workbook autosave onto the job queue",
           "url": "https://github.com/acme/app/pull/63877",
           "isDraft": false,
-          "createdAt": "2026-09-28T18:09:09.366Z",
-          "updatedAt": "2026-09-29T06:09:09.366Z",
+          "createdAt": "2026-12-03T00:38:01.563Z",
+          "updatedAt": "2026-12-03T12:38:01.563Z",
           "additions": 812,
           "deletions": 390,
           "changedFiles": 27,
@@ -90,6 +91,7 @@
           "comments": {
             "totalCount": 0
           },
+          "autoMergeRequest": null,
           "commits": {
             "nodes": [
               {
@@ -114,7 +116,7 @@
           "timelineItems": {
             "nodes": [
               {
-                "createdAt": "2026-09-28T20:09:09.366Z",
+                "createdAt": "2026-12-03T02:38:01.563Z",
                 "requestedReviewer": {
                   "__typename": "Team",
                   "slug": "frontend"
@@ -129,8 +131,8 @@
           "title": "Document the new embed SSO flow",
           "url": "https://github.com/acme/docs/pull/1204",
           "isDraft": true,
-          "createdAt": "2026-09-29T11:09:09.366Z",
-          "updatedAt": "2026-09-29T14:39:09.366Z",
+          "createdAt": "2026-12-03T17:38:01.563Z",
+          "updatedAt": "2026-12-03T21:08:01.563Z",
           "additions": 120,
           "deletions": 4,
           "changedFiles": 2,
@@ -147,6 +149,7 @@
           "comments": {
             "totalCount": 0
           },
+          "autoMergeRequest": null,
           "commits": {
             "nodes": [
               {
@@ -171,7 +174,7 @@
           "timelineItems": {
             "nodes": [
               {
-                "createdAt": "2026-09-29T13:09:09.366Z",
+                "createdAt": "2026-12-03T19:38:01.563Z",
                 "requestedReviewer": {
                   "__typename": "User",
                   "login": "n8agrin"
@@ -186,8 +189,8 @@
           "title": "Bump vitest to 3.2",
           "url": "https://github.com/acme/app/pull/63910",
           "isDraft": false,
-          "createdAt": "2026-09-29T13:09:09.366Z",
-          "updatedAt": "2026-09-29T15:39:09.366Z",
+          "createdAt": "2026-12-03T19:38:01.563Z",
+          "updatedAt": "2026-12-03T22:08:01.563Z",
           "additions": 14,
           "deletions": 14,
           "changedFiles": 2,
@@ -203,6 +206,9 @@
           },
           "comments": {
             "totalCount": 0
+          },
+          "autoMergeRequest": {
+            "enabledAt": "2026-12-03T22:08:01.563Z"
           },
           "commits": {
             "nodes": [
@@ -228,7 +234,7 @@
           "timelineItems": {
             "nodes": [
               {
-                "createdAt": "2026-09-29T15:09:09.366Z",
+                "createdAt": "2026-12-03T21:38:01.563Z",
                 "requestedReviewer": {
                   "__typename": "Team",
                   "slug": "eng"

@@ -21,6 +21,8 @@ test('blocked beats everything: red CI, a conflict, or changes requested', () =>
 test('approved and open means ship, even with findings or no bug pass', () => {
   expect(stageOf(pr({ reviewDecision: 'APPROVED' }), ev())).toMatchObject({ key: 'ship', next: 'merge' });
   expect(stageOf(pr({ reviewDecision: 'APPROVED' }), ev({ passOnHead: true, findings: 2 })).key).toBe('ship');
+  // Auto-merge on: GitHub merges it, so the card doesn't ask you to.
+  expect(stageOf({ ...pr({ reviewDecision: 'APPROVED' }), autoMerge: true }, clean)).toMatchObject({ key: 'ship', next: 'await', why: expect.stringContaining('Auto-merge is on') });
   // An approved draft still has to be undrafted, so it waits.
   expect(stageOf(pr({ isDraft: true, reviewDecision: 'APPROVED' }), clean).key).toBe('waiting');
 });

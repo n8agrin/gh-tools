@@ -30,6 +30,8 @@ export interface ReviewPR {
   headRef: string;
   /** The head commit, so a review run on an older one can show as stale. */
   headSha: string;
+  /** Someone turned on GitHub's auto-merge, so it merges by itself once its checks and reviews allow. */
+  autoMerge?: boolean;
   /** CONFLICTING when it can't merge into its base; null while GitHub is still working it out. */
   mergeable: 'MERGEABLE' | 'CONFLICTING' | null;
   defaultBranch: string;
@@ -78,6 +80,7 @@ export interface Queue {
 
 const PR_FIELDS = `
   id number title url isDraft createdAt updatedAt state mergeable
+  autoMergeRequest { enabledAt }
   additions deletions changedFiles reviewDecision
   author { login }
   viewerLatestReview { state submittedAt }
@@ -161,6 +164,7 @@ export function toPR(n: any, viewer: string): ReviewPR {
     baseRef: n.baseRefName ?? '',
     headRef: n.headRefName ?? '',
     headSha: n.headRefOid ?? '',
+    autoMerge: !!n.autoMergeRequest,
     mergeable: n.mergeable === 'CONFLICTING' || n.mergeable === 'MERGEABLE' ? n.mergeable : null,
     defaultBranch: n.repository.defaultBranchRef?.name ?? '',
     stack: n.stack

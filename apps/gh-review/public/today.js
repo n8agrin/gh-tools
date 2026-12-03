@@ -90,7 +90,7 @@ function extras(r) {
   if (r.thread) return '<button class="btn" type="button" data-do="aside">Mark read <kbd>x</kbd></button>';
   const out = [boxButtons(r), localButtons(r)];
   if (r.next !== 'brief') out.push('<button class="btn" type="button" data-do="page">PR page <kbd>p</kbd></button>');
-  if (!['merge', 'unblock'].includes(r.next)) out.push('<button class="btn" type="button" data-do="github">GitHub <kbd>o</kbd></button>');
+  if (!['merge', 'unblock', 'await'].includes(r.next)) out.push('<button class="btn" type="button" data-do="github">GitHub <kbd>o</kbd></button>');
   out.push('<button class="btn" type="button" data-do="aside">Set aside <kbd>x</kbd></button>');
   return out.join('');
 }
