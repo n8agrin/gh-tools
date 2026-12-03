@@ -1,6 +1,7 @@
 // My PRs: your own open PRs, with the same review tools as the queue but none of its state.
 // It has its own fetch, cache and set-aside list, so nothing here changes what the review queue shows.
 import { openLink } from './open.js';
+import { watchQueue } from './notify.js';
 import { findStacks, groupStacks } from './stacks.js';
 
 const state = {
@@ -483,3 +484,6 @@ const pending = sessionStorage.getItem('toast');
 if (pending) sessionStorage.removeItem('toast'), (state.status = pending);
 load();
 pollRuns();
+
+// Review-request notifications reach you from this page too, not only from the queue.
+watchQueue();

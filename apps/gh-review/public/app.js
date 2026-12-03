@@ -1,6 +1,7 @@
 // The whole queue page. No framework: one list and a side panel, keyboard first, redrawn from `state` on every change.
 import { openLink } from './open.js';
 import { findStacks, groupStacks } from './stacks.js';
+import { noteQueue } from './notify.js';
 
 const SORTS = {
   oldest: { label: 'Waiting longest', fn: (a, b) => a.requestedAt.localeCompare(b.requestedAt) },
@@ -458,32 +459,6 @@ const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-t
 const apply = (res) =>
   Object.assign(state, { prs: res.prs, skipped: res.skipped, done: res.done ?? [], reviews: res.reviews ?? {}, live: res.live ?? state.live, actions: res.actions, viewer: res.viewer, reviewedLabel: res.reviewedLabel ?? null, defaultRepo: res.defaultRepo ?? null, fetchedAt: res.fetchedAt, error: res.error ?? null });
 
-// Each request is keyed by when it was made, so being asked again on the same PR counts as new.
-const requestKey = (p) => `${p.url} ${p.requestedAt}`;
-
-// Tells you about review requests that weren't there on the last fetch. The first fetch only takes note.
-function notifyNew() {
-  const keys = state.prs.filter((p) => !p.imported).map(requestKey);
-  const seen = stored('seenRequests');
-  store('seenRequests', JSON.stringify(keys));
-  if (!seen || !state.notify || Notification.permission !== 'granted') return;
-  const old = new Set(JSON.parse(seen));
-  const fresh = state.prs.filter((p) => !p.imported && !old.has(requestKey(p)) && !doneEntry(p) && !isSkipped(p));
-  if (!fresh.length) return;
-  const one = fresh.length === 1 ? fresh[0] : null;
-  const n = new Notification(one ? `@${one.author} asked for your review` : `${fresh.length} new review requests`, {
-    body: one ? `${one.repo.split('/')[1]}#${one.number} ${one.title}` : fresh.map((p) => `#${p.number} ${p.title}`).join('\n'),
-    tag: 'gh-review',
-    icon: '/favicon.svg',
-  });
-  n.onclick = () => {
-    window.focus();
-    state.selected = fresh[0].url;
-    render();
-    n.close();
-  };
-}
-
 async function toggleNotify() {
   if (!('Notification' in window)) return say("This browser can't show notifications");
   if (!state.notify && Notification.permission !== 'granted') {
@@ -491,7 +466,7 @@ async function toggleNotify() {
   }
   state.notify = !state.notify;
   store('notify', state.notify ? '1' : '0');
-  say(state.notify ? "You'll get a desktop notification when someone asks for your review, while this tab is open" : 'Notifications off');
+  say(state.notify ? "You'll get a desktop notification when someone asks for your review, while any gh-review tab is open" : 'Notifications off');
 }
 
 async function load() {
@@ -501,7 +476,7 @@ async function load() {
     // Draw the saved copy first so the list is there right away, then replace it with GitHub's.
     if (!state.prs.length) apply(await fetch('/api/queue?cached=1').then((r) => r.json())), render();
     const res = await fetch('/api/queue').then((r) => r.json());
-    if (res.prs) apply(res), res.error || notifyNew();
+    if (res.prs) apply(res), noteQueue(res);
     else state.error = res.error;
   } catch (e) {
     state.error = e.message;

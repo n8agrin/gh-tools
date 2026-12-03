@@ -2,6 +2,7 @@
 // the bands (src/today.ts); this page draws them and turns each row's one main button into a click or a key.
 
 import { openLink } from './open.js';
+import { watchQueue } from './notify.js';
 
 const state = {
   bands: [],
@@ -381,3 +382,6 @@ window.addEventListener('focus', () => state.fetchedAt && Date.now() - Date.pars
 setInterval(() => !state.loading && state.fetchedAt && Date.now() - Date.parse(state.fetchedAt) > 5 * 60_000 && load(), 60_000);
 setInterval(() => document.visibilityState === 'visible' && readBox(), 15_000);
 load();
+
+// Review-request notifications reach you from this page too, not only from the queue.
+watchQueue();
