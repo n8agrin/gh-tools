@@ -16,19 +16,32 @@ export function relayStep(run) {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The PR page's bar: one pill per stage, done, going, failed or still to come, and how the run ended. */
+// How a stage came out, from the receipt it left: clean is green, findings or stuck yellow, error red.
+const OUTCOME = { clean: 'done', findings: 'warn', stuck: 'warn', error: 'fail', skipped: 'skip' };
+const OUTCOME_WORD = { clean: 'clean', findings: 'found problems', stuck: 'stuck', error: "couldn't run", skipped: 'skipped' };
+
+/**
+ * The PR page's bar: one pill per stage, colored by how it came out, the one going, or still to come,
+ * and how the run ended. With no run going, each pill is a button that runs that stage again.
+ */
 export function relayBar(run) {
   const p = run.progress;
   const going = run.status === 'running';
   const head = `<b>${esc(run.label)}</b><span class="rl-when">${going ? 'running' : run.status === 'done' ? 'finished' : 'failed'} · started ${new Date(run.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>`;
   // An older relay writes no progress: say it's running and leave the stages out.
   if (!p) return `${head}${going ? '' : `<span class="rl-note">${esc(run.tail ?? '')}</span>`}`;
+  // A relay that reports each stage's outcome also has `relay run --only`; an older one would run everything.
+  const rerun = !going && Object.keys(p.outcomes ?? {}).length > 0;
   const pills = p.stages
     .map((s) => {
+      const outcome = p.outcomes?.[s];
       // A stage that was going when the run died (killed, no end line) failed with it.
-      const st = p.failedStage === s ? 'fail' : p.finished.includes(s) ? 'done' : p.current === s ? (going ? 'now' : 'fail') : 'todo';
-      const mark = { fail: '✕', done: '✓', now: '<i class="spin"></i>', todo: '' }[st];
-      return `<span class="rl-pill ${st}">${mark}${esc(name(s))}</span>`;
+      const st = p.failedStage === s ? 'fail' : p.finished.includes(s) ? OUTCOME[outcome] ?? 'done' : p.current === s ? (going ? 'now' : 'fail') : 'todo';
+      const mark = { fail: '✕', warn: '!', done: '✓', skip: '–', now: '<i class="spin"></i>', todo: '' }[st];
+      const said = st === 'fail' && !outcome ? 'failed' : OUTCOME_WORD[outcome] ?? (st === 'done' ? 'finished' : st === 'now' ? 'running' : 'not run yet');
+      const tip = `${name(s)}: ${said}${rerun ? ` · click to run ${name(s)} again` : ''}`;
+      const inner = `${mark}${esc(name(s))}`;
+      return !rerun ? `<span class="rl-pill ${st}" title="${esc(tip)}">${inner}</span>` : `<button type="button" class="rl-pill ${st}" data-rerun="${esc(s)}" title="${esc(tip)}">${inner}</button>`;
     })
     .join('<span class="rl-sep">›</span>');
   const end = p.end === 'stop' ? `Stopped: ${p.why ?? ''}` : p.end === 'fail' ? `Failed: ${p.error ?? ''}` : p.end === 'done' ? 'Done' : !going && run.status === 'failed' ? `Ended: ${(run.tail ?? '').split('\n').pop()}` : '';

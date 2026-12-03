@@ -2,6 +2,7 @@
 // background. relay works in its own clone of the repo, never in your checkouts, and posts what it finds
 // on the PR itself, so it only starts on a click, or by itself with `relay.auto` in your config.
 // It runs like a config action, so the board shows it the same way.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { listRuns, startAction, type Run } from './actions';
 import { loadConfig } from './config';
 import type { MyPR, ReviewPR } from './github';
@@ -9,13 +10,28 @@ import { relayOf } from './stage';
 
 export const RELAY_RUN = ['relay', 'run', '--repo', '{repo}', '{number}'];
 
-/** Starts relay on a PR. `auto` marks a run the server started by itself, so the card can say so. */
-export async function startRelay(pr: ReviewPR, auto = false): Promise<Run> {
+/** The stages `relay run --only` can redo on their own. */
+export const STAGES = ['loop', 'security', 'e2e', 'describe', 'status'];
+
+/**
+ * Starts relay on a PR. `auto` marks a run the server started by itself, so the card can say so.
+ * With `stage`, relay redoes just that stage (relay's $RELAY_ONLY); a whole run sets it empty, so an
+ * exported RELAY_ONLY can't turn it into one stage.
+ */
+export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promise<Run> {
   const { relay } = await loadConfig();
   if (!relay) throw new Error('relay is off. Add "relay": {} to your config to run it from the board.');
+  if (stage && !STAGES.includes(stage)) throw new Error(`${stage} isn't a relay stage.`);
   const command = relay.command?.length ? relay.command : RELAY_RUN;
+  const label = stage ? `relay ${stage}` : auto ? 'relay (auto)' : 'relay';
+  // One stage again carries on from the last run's progress, so the other stages keep how they came out.
+  const last = stage ? listRuns().find((r) => r.prUrl === pr.url && r.action === 'relay') : undefined;
+  const carried = last && last.status !== 'running' && existsSync(progressFile(last.log)) ? readFileSync(progressFile(last.log), 'utf8') : '';
   // relay appends each stage's start and end here, so the board and the PR page can show where it is.
-  return startAction({ key: 'relay', label: auto ? 'relay (auto)' : 'relay', command }, pr, (log) => ({ RELAY_PROGRESS: progressFile(log) }));
+  return startAction({ key: 'relay', label, command }, pr, (log) => {
+    if (carried) writeFileSync(progressFile(log), carried);
+    return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage };
+  });
 }
 
 export const progressFile = (log: string) => `${log}.progress.jsonl`;
@@ -26,8 +42,12 @@ export interface RelayProgress {
   stages: string[];
   /** Stages that ended without an error. */
   finished: string[];
+  /** How each finished stage came out, from the receipt it left: clean, findings, stuck, error or skipped. */
+  outcomes: Record<string, string>;
   /** The stage going now, if any. */
   current?: string;
+  /** Set when the latest run redid just this stage. */
+  only?: string;
   /** A stage that ended with an error. */
   failedStage?: string;
   /** How the run ended: done (status ran), stop (a person must act, or the step cap), fail. */
@@ -47,17 +67,31 @@ export function summarizeProgress(text: string): RelayProgress | null {
       continue;
     }
     if (e?.v !== 1) continue;
-    if (e.kind === 'plan' && Array.isArray(e.stages)) p = { stages: e.stages.map(String), finished: [] };
+    if (e.kind === 'plan' && Array.isArray(e.stages)) {
+      const stages: string[] = e.stages.map(String);
+      // One stage run again (relay run --only) continues the run before it; anything else starts over.
+      if (p && stages.length === 1 && p.stages.includes(stages[0])) {
+        delete p.end, delete p.why, delete p.error;
+        p.only = stages[0];
+      } else p = { stages, finished: [], outcomes: {} };
+      continue;
+    }
     if (!p) continue;
     if (e.kind === 'start') {
-      p.current = String(e.stage);
+      const s = String(e.stage);
+      p.current = s;
       // A stage that runs again starts clean.
-      if (p.failedStage === p.current) delete p.failedStage, delete p.error;
+      if (p.failedStage === s) delete p.failedStage, delete p.error;
+      p.finished = p.finished.filter((x) => x !== s);
+      delete p.outcomes[s];
     }
     else if (e.kind === 'end') {
       delete p.current;
       if (e.error) (p.failedStage = String(e.stage)), (p.error = String(e.error));
-      else if (!p.finished.includes(e.stage)) p.finished.push(String(e.stage));
+      else {
+        if (!p.finished.includes(e.stage)) p.finished.push(String(e.stage));
+        if (e.status) p.outcomes[String(e.stage)] = String(e.status);
+      }
     } else if (e.kind === 'done' || e.kind === 'stop' || e.kind === 'fail') {
       delete p.current;
       p.end = e.kind;

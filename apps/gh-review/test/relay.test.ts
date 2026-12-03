@@ -32,7 +32,7 @@ test("relay's progress lines say which stage it's on and how it ended", async ()
   const plan = line({ kind: 'plan', stages: ['loop', 'security', 'e2e', 'describe', 'status'] });
   expect(summarizeProgress('')).toBeNull();
   const going = [plan, line({ kind: 'start', stage: 'loop' }), line({ kind: 'end', stage: 'loop' }), line({ kind: 'start', stage: 'security' })].join('\n');
-  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], current: 'security' });
+  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], outcomes: {}, current: 'security' });
   // A half-written last line, a kind it doesn't know and a newer version are skipped.
   expect(summarizeProgress(`${going}\n${line({ kind: 'later' })}\n${JSON.stringify({ v: 2, kind: 'done' })}\n{"v":1,"ki`)?.current).toBe('security');
   const failed = [going, line({ kind: 'end', stage: 'security', error: 'boom' }), line({ kind: 'fail', error: 'security: boom' })].join('\n');
@@ -57,5 +57,51 @@ test('relay runs get their progress file through $RELAY_PROGRESS', async () => {
   } finally {
     rmSync(file);
   }
-  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [] });
+  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [], outcomes: {} });
+});
+
+test('each stage keeps how it came out, so an e2e that never booted shows as an error', async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, ...o });
+  const text = [line({ kind: 'plan', stages: ['loop', 'e2e'] }), line({ kind: 'end', stage: 'loop', status: 'clean' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })].join('\n');
+  expect(summarizeProgress(text)).toMatchObject({ finished: ['loop', 'e2e'], outcomes: { loop: 'clean', e2e: 'error' }, end: 'done' });
+});
+
+test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async () => {
+  const { rmSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startRelay } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo "only=[$RELAY_ONLY]"'] } }));
+  const pr = { url: 'https://github.com/a/only/pull/1', repo: 'a/only', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  const settle = async () => {
+    for (let i = 0; i < 250 && run().status === 'running'; i++) await Bun.sleep(20);
+  };
+  const was = process.env.RELAY_ONLY;
+  process.env.RELAY_ONLY = 'loop';
+  try {
+    await expect(startRelay(pr, false, 'nope')).rejects.toThrow("isn't a relay stage");
+    expect((await startRelay(pr, false, 'e2e')).label).toBe('relay e2e');
+    await settle();
+    expect(run().tail).toBe('only=[e2e]');
+    await startRelay(pr);
+    await settle();
+    expect(run().tail).toBe('only=[]');
+  } finally {
+    rmSync(file);
+    if (was === undefined) delete process.env.RELAY_ONLY;
+    else process.env.RELAY_ONLY = was;
+  }
+});
+
+test('one stage run again keeps the rest of the run it follows', async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, ...o });
+  const full = [line({ kind: 'plan', stages: ['loop', 'e2e', 'status'] }), line({ kind: 'end', stage: 'loop', status: 'findings' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })];
+  const again = [line({ kind: 'plan', stages: ['e2e'] }), line({ kind: 'start', stage: 'e2e' })];
+  expect(summarizeProgress([...full, ...again].join('\n'))).toEqual({ stages: ['loop', 'e2e', 'status'], finished: ['loop'], outcomes: { loop: 'findings' }, current: 'e2e', only: 'e2e' });
+  const done = [...full, ...again, line({ kind: 'end', stage: 'e2e', status: 'clean' }), line({ kind: 'stop', why: 'ran e2e only' })];
+  expect(summarizeProgress(done.join('\n'))).toMatchObject({ outcomes: { loop: 'findings', e2e: 'clean' }, end: 'stop', why: 'ran e2e only' });
 });

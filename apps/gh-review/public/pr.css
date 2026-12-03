@@ -709,5 +709,10 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 #relaybar .rl-pill.done { color: var(--green); border-color: var(--green); }
 #relaybar .rl-pill.now { color: var(--amber); border-color: var(--amber); font-weight: 600; }
 #relaybar .rl-pill.fail { color: var(--red); border-color: var(--red); }
+#relaybar .rl-pill.warn { color: var(--amber); border-color: var(--amber); }
+#relaybar .rl-pill.skip { border-style: dashed; }
+#relaybar button.rl-pill { font: inherit; background: none; cursor: pointer; }
+#relaybar button.rl-pill:hover { background: var(--line); }
+#relaybar button.rl-pill:disabled { opacity: .5; cursor: default; }
 #relaybar .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--amber); animation: rlspin .9s linear infinite; }
 @keyframes rlspin { to { transform: rotate(360deg); } }
