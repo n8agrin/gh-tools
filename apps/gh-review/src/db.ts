@@ -53,6 +53,8 @@ function open(): Database {
       status TEXT NOT NULL, at TEXT NOT NULL
     );
   `);
+  // Added after the table: the pid lets a restarted server find a run that's still going.
+  if (!db.query<{ name: string }, []>('PRAGMA table_info(runs)').all().some((c) => c.name === 'pid')) db.run('ALTER TABLE runs ADD COLUMN pid INTEGER');
   importStateJson(db);
   return db;
 }
@@ -65,7 +67,7 @@ export function markInterrupted() {
   const d = open();
   d.run(`UPDATE reviews SET status = 'failed', error = 'interrupted when the server stopped' WHERE status = 'running'`);
   d.run(`UPDATE review_steps SET status = 'failed', output = 'interrupted when the server stopped' WHERE status IN ('running', 'queued')`);
-  d.run(`UPDATE runs SET status = 'failed', tail = 'interrupted when the server stopped' WHERE status = 'running'`);
+  // Action runs aren't here: they outlive the server, and resumeRuns() in src/actions.ts picks them up.
   d.run(`UPDATE chat_messages SET status = 'failed', text = text || '\n\n(interrupted when the server stopped)' WHERE status = 'running'`);
 }
 
@@ -203,17 +205,17 @@ export function setSkipped(url: string, updatedAt: string | null) {
 
 export function saveRun(r: Run) {
   open().run(
-    'INSERT OR REPLACE INTO runs (pr_url, action, label, status, started_at, ended_at, log, tail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [r.prUrl, r.action, r.label, r.status, r.startedAt, r.endedAt ?? null, r.log, r.tail ?? null],
+    'INSERT OR REPLACE INTO runs (pr_url, action, label, status, started_at, ended_at, log, tail, pid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [r.prUrl, r.action, r.label, r.status, r.startedAt, r.endedAt ?? null, r.log, r.tail ?? null, r.pid ?? null],
   );
 }
 
 export function listRuns(): Run[] {
-  type Row = { pr_url: string; action: string; label: string; status: Run['status']; started_at: string; ended_at: string | null; log: string; tail: string | null };
+  type Row = { pr_url: string; action: string; label: string; status: Run['status']; started_at: string; ended_at: string | null; log: string; tail: string | null; pid: number | null };
   return open()
     .query<Row, []>('SELECT * FROM runs')
     .all()
-    .map((r) => ({ prUrl: r.pr_url, action: r.action, label: r.label, status: r.status, startedAt: r.started_at, endedAt: r.ended_at ?? undefined, log: r.log, tail: r.tail ?? undefined }));
+    .map((r) => ({ prUrl: r.pr_url, action: r.action, label: r.label, status: r.status, startedAt: r.started_at, endedAt: r.ended_at ?? undefined, log: r.log, tail: r.tail ?? undefined, pid: r.pid ?? undefined }));
 }
 
 export interface ReviewStep {
