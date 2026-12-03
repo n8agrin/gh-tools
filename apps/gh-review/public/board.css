@@ -17,7 +17,7 @@
 .card:hover { background: var(--hover); }
 .card[aria-selected="true"] { border-color: var(--edge); background: var(--sel); }
 .card .m1 { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--muted); }
-.card .m1 .ref { flex-shrink: 0; }
+.card .m1 .ref { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .m1 .stk { flex-shrink: 0; font-size: 10.5px; color: var(--edge); border: 1px solid color-mix(in srgb, var(--edge) 40%, transparent); border-radius: 3px; padding: 0 4px; line-height: 15px; white-space: nowrap; }
 .card .m1 .draft-tag { font-size: 9.5px; line-height: 14px; padding: 0 4px; }
 .card .ttl { font-size: 13px; line-height: 1.35; font-weight: 500; color: var(--strong); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -69,3 +69,7 @@ header .needs i { width: 7px; height: 7px; border-radius: 50%; background: curre
 .col.s-done.folded .colh .t .n { margin: 0; }
 .card.done-card { opacity: .8; }
 .card.done-card:hover { opacity: 1; }
+
+/* GitHub's auto-merge is on: it merges by itself once checks and reviews allow, so it's on its way out. */
+.card.auto { border-left: 3px solid var(--auto); padding-left: 9px; }
+.card .m1 .auto-tag { flex-shrink: 0; font-size: 9.5px; line-height: 14px; padding: 0 4px; border-radius: 3px; color: var(--auto); border: 1px solid color-mix(in srgb, var(--auto) 45%, transparent); text-transform: uppercase; letter-spacing: .04em; }
