@@ -2,13 +2,13 @@
 :root, :root[data-theme="dark"] {
   --bg: #1c1b19; --panel: #211f1c; --hover: #25231f; --sel: #2c2a25; --pick: #29282a; --line: #302e2a;
   --text: #d6d1c4; --strong: #e9e4d7; --muted: #958f82; --faint: #69655c;
-  --add: #9db48f; --del: #c79483; --red: #e0654c; --amber: #d29d47; --green: #9db48f; --edge: #bfa979;
+  --add: #9db48f; --del: #c79483; --red: #e0654c; --amber: #d29d47; --green: #9db48f; --edge: #bfa979; --calm: #8ea3b5;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --bg: #f3f1ec; --panel: #ebe8e1; --hover: #ece9e2; --sel: #e3dfd5; --pick: #e6e3e0; --line: #dcd7cc;
   --text: #3a3731; --strong: #22201c; --muted: #6e695f; --faint: #9a958a;
-  --add: #4f7a45; --del: #a5583f; --red: #c4412b; --amber: #a2701c; --green: #4f7a45; --edge: #8a7448;
+  --add: #4f7a45; --del: #a5583f; --red: #c4412b; --amber: #a2701c; --green: #4f7a45; --edge: #8a7448; --calm: #52708a;
   color-scheme: light;
 }
 

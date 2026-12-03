@@ -46,9 +46,17 @@ test('no pass on the current head means hunt, and says when the pass is stale', 
   expect(stageOf(pr(), ev({ passBefore: true, labelled: true })).stalePass).toBe(false);
 });
 
-test('a clean open PR waits on its reviewers, or on someone being asked', () => {
-  expect(stageOf(pr({ waitingOn: ['@sam', 'frontend'] }), clean)).toMatchObject({ key: 'waiting', next: 'nudge', why: 'Waiting on @sam, frontend.' });
-  expect(stageOf(pr(), clean).why).toBe('Bug pass done, nobody asked to review it yet.');
+test('a clean open PR with reviewers asked and CI settled is out for review; otherwise it still waits on you', () => {
+  expect(stageOf(pr({ waitingOn: ['@sam', 'frontend'] }), clean)).toMatchObject({ key: 'out', next: 'await', why: 'Waiting on @sam, frontend.' });
+  expect(stageOf(pr({ waitingOn: ['@sam'], ci: null }), clean).key).toBe('out');
+  expect(stageOf(pr(), clean)).toMatchObject({ key: 'waiting', next: 'nudge', why: 'Bug pass done, nobody asked to review it yet.' });
+  expect(stageOf(pr({ waitingOn: ['@sam'], ci: 'pending' }), clean)).toMatchObject({ key: 'waiting', why: 'Waiting on @sam, but CI is still running.' });
+  expect(stageOf(pr({ waitingOn: ['@sam'], isDraft: true }), clean)).toMatchObject({ key: 'waiting', why: 'Waiting on @sam, but it is still a draft.' });
+  // No bug pass, or red CI, keeps it out of the lane whoever was asked.
+  expect(stageOf(pr({ waitingOn: ['@sam'] }), ev()).key).toBe('hunt');
+  expect(stageOf(pr({ waitingOn: ['@sam'], ci: 'failure' }), clean).key).toBe('blocked');
+  // Something for you to test keeps it on you.
+  expect(stageOf(pr({ waitingOn: ['@sam'], labels: ['relay:needs-human'] } as any), clean)).toMatchObject({ key: 'waiting', why: 'Waiting on @sam, but it is ready for you to test.' });
 });
 
 test('evidence comes from the newest finished findings step on the current head', () => {
@@ -81,6 +89,11 @@ test("relay's labels: risk on the card, its blockers, its clean review as a pass
   expect(stageOf(relay('needs-human'), clean).why).toStartWith('Ready for you to test.');
   // GitHub's approval isn't enough for relay's high tier.
   expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean)).toMatchObject({ key: 'waiting', secondApproval: true, why: expect.stringContaining('second approval') });
+  // With a second reviewer asked, it's out for review.
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'] }, clean)).toMatchObject({ key: 'out', secondApproval: true });
+  // ...unless it's still on you, and then it says why.
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'], ci: 'pending' }, clean)).toMatchObject({ key: 'waiting', why: expect.stringContaining('CI is still running') });
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'] }, ev()).key).toBe('waiting');
   expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 2 }, clean).key).toBe('ship');
   expect(stageOf({ ...relay('risk-high', 'approved'), reviewDecision: 'APPROVED' }, clean).key).toBe('ship');
 });

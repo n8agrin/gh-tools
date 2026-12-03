@@ -44,7 +44,7 @@ export interface Band {
 
 export interface Today {
   bands: Band[];
-  /** Not rows, just counts: your PRs waiting on others, ones with no bug pass yet, rows you set aside or marked done,
+  /** Not rows, just counts: your PRs out for review (waiting on others), ones with no bug pass yet, rows you set aside or marked done,
    * and unread mentions of a team you're on, which are rarely yours alone and would bury the rest. */
   counts: { waiting: number; hunt: number; hidden: number; teamMentions: number };
 }
@@ -129,7 +129,7 @@ export function buildToday(i: TodayInput): Today {
       { key: 'mentions', label: 'Mentions and replies', rows: mentions },
     ],
     counts: {
-      waiting: open.filter((p) => stage(p)?.key === 'waiting').length,
+      waiting: open.filter((p) => stage(p)?.key === 'out').length,
       hunt: open.filter((p) => stage(p)?.key === 'hunt').length,
       hidden: i.mine.length - open.length + i.queue.filter((p) => !i.done.has(p.url) && i.skipped[p.url] && i.skipped[p.url] >= p.updatedAt).length,
       teamMentions,
