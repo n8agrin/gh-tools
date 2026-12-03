@@ -5,10 +5,10 @@ import { loadFindings } from './findings';
 import type { MyPR } from './github';
 import { loadConfig } from './config';
 
-export type StageKey = 'hunt' | 'waiting' | 'blocked' | 'ship';
+export type StageKey = 'hunt' | 'waiting' | 'out' | 'blocked' | 'ship';
 
 /** What to do about a PR in its stage. Merging happens on GitHub; the app only opens the page. */
-export type Next = 'merge' | 'unblock' | 'hunt' | 'nudge';
+export type Next = 'merge' | 'unblock' | 'hunt' | 'nudge' | 'await';
 
 export interface Stage {
   key: StageKey;
@@ -65,7 +65,8 @@ export function relayOf(labels: string[]): Relay {
 /** Left to right, which is how the board lays them out. Ship is last: it's where a PR leaves the board. */
 export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
-  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, on reviewers, CI or a draft' },
+  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, still on you: nobody asked, a draft, or CI running' },
+  { key: 'out', label: 'Out for review', rule: 'bug pass done, reviewers asked, CI not red: on others now' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
   { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay approved, nothing in the way' },
 ];
@@ -80,6 +81,18 @@ export interface HuntEvidence {
   findings: number;
   /** The reviewed label is on the PR: somebody's bug pass, whatever the head. */
   labelled: boolean;
+}
+
+/** Done on your end: reviewers asked, not a draft, CI settled and not red, nothing for you to test. */
+const outForReview = (pr: StagePR, relay: Relay) => !pr.isDraft && pr.waitingOn.length > 0 && pr.ci !== 'pending' && !relay.needsHuman;
+
+/** Why a PR with reviewers asked is still on you, or '' when it isn't. */
+function stillOnYou(pr: StagePR, relay: Relay, passed: boolean): string {
+  if (relay.needsHuman) return 'it is ready for you to test';
+  if (pr.isDraft) return 'it is still a draft';
+  if (pr.ci === 'pending') return 'CI is still running';
+  if (!passed) return 'there is no bug pass on this head';
+  return '';
 }
 
 type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn'> & { labels?: string[]; approvals?: number };
@@ -108,7 +121,11 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   if (!pr.isDraft && relay.approved) return { ...base, key: 'ship', next: 'merge', why: `relay is done and the approvals are in on the head, ${ciWord(pr.ci)}. It can merge now.` };
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
     // GitHub's approval may be one person's; relay's high tier needs two on the head.
-    if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: 'Approved, but relay rates it high risk, which needs a second approval.' };
+    if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) {
+      const why = 'Approved, but relay rates it high risk, which needs a second approval.';
+      if (passed && outForReview(pr, relay)) return { ...base, key: 'out', next: 'await', secondApproval: true, why: `${why} Waiting on ${pr.waitingOn.join(', ')}.` };
+      return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: `${why}${stillOnYou(pr, relay, passed) ? ` Still on you: ${stillOnYou(pr, relay, passed)}.` : ''}` };
+    }
     return { ...base, key: 'ship', next: 'merge', why: `Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}. It can merge now.` };
   }
   if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
@@ -116,7 +133,8 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   // Findings don't hold a PR back here: they're on the PR for Claude's auto fix, so the count just rides on the card.
   const open = base.findings ? ` ${base.findings === 1 ? '1 finding' : `${base.findings} findings`} from the bug pass on this head.` : '';
   const test = relay.needsHuman ? 'Ready for you to test. ' : '';
-  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `${test}Waiting on ${pr.waitingOn.join(', ')}.${open}` };
+  if (outForReview(pr, relay)) return { ...base, key: 'out', next: 'await', why: `Waiting on ${pr.waitingOn.join(', ')}.${open}` };
+  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `Waiting on ${pr.waitingOn.join(', ')}, but ${stillOnYou(pr, relay, passed)}.${open}` };
   if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: `${test}Draft, ${ciWord(pr.ci)}.${open}` };
   return { ...base, key: 'waiting', next: 'nudge', why: `${test}Bug pass done, nobody asked to review it yet.${open}` };
 }

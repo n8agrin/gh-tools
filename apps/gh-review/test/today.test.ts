@@ -59,7 +59,7 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
     [mine[2].url]: stage('ship', { next: 'merge' }),
     [mine[3].url]: stage('ship', { next: 'merge' }),
     [mine[4].url]: stage('waiting'),
-    [mine[5].url]: stage('waiting'),
+    [mine[5].url]: stage('out', { next: 'await' }),
     [mine[6].url]: stage('hunt', { next: 'hunt' }),
     [mine[7].url]: stage('ship', { next: 'merge' }),
   };
@@ -69,7 +69,8 @@ test('your PRs that need you come closest-to-landing first; the rest are counts'
   expect(urls(move)).toEqual([4, 3, 1, 2]);
   expect(move.map((r) => r.tag)).toEqual(['SHIP', 'SHIP', 'BLOCKED', 'BLOCKED']);
   expect(move[2]).toMatchObject({ next: 'unblock', mine: true });
-  expect(t.counts).toEqual({ waiting: 2, hunt: 1, hidden: 1, teamMentions: 0 });
+  // Only Out for review counts as waiting on others; Waiting is still on you.
+  expect(t.counts).toEqual({ waiting: 1, hunt: 1, hidden: 1, teamMentions: 0 });
 });
 
 test('mentions come oldest first, and a mention on a PR already above gets no second row', async () => {

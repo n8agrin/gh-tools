@@ -8,7 +8,8 @@ import { findStacks } from './stacks.js';
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
 const STAGES = [
   ['hunt', 'Hunt', 'no bug pass on the current head'],
-  ['waiting', 'Waiting', 'bug pass done, on reviewers, CI or a draft'],
+  ['waiting', 'Waiting', 'bug pass done, still on you: nobody asked, a draft, or CI running'],
+  ['out', 'Out for review', 'bug pass done, reviewers asked, CI not red: on others now'],
   ['blocked', 'Blocked', 'red CI, a conflict, or changes requested'],
   ['ship', 'Ship', 'approved, CI green, nothing in the way'],
 ];
@@ -104,7 +105,9 @@ function note(p) {
   if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'relay');
   else if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
   else if (s.secondApproval) bits.push('needs a second approval');
-  else if (s.key === 'waiting') bits.push(p.waitingOn.length ? `on ${p.waitingOn.join(', ')}` : p.isDraft ? 'draft' : 'nobody asked');
+  else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`);
+  // Asked but still on you: say what's holding it, so it doesn't read like Out for review.
+  else if (s.key === 'waiting') bits.push(!p.waitingOn.length ? (p.isDraft ? 'draft' : 'nobody asked') : p.isDraft ? 'draft' : p.ci === 'pending' ? 'CI running' : p.labels.includes('relay:needs-human') ? 'ready to test' : 'no bug pass');
   else if (s.key === 'ship') bits.push('approved');
   if (s.findings) bits.push(plural(s.findings, 'finding'));
   if (s.risk) bits.push(`${s.risk} risk`);
@@ -117,6 +120,7 @@ const PRIMARY = {
   unblock: ['Open on GitHub', 'o', () => openGitHub()],
   hunt: ['Run review', '⇧R', () => review()],
   nudge: ['Ask on GitHub', 'o', () => openGitHub()],
+  await: ['Open on GitHub', 'o', () => openGitHub()],
 };
 
 function card(p, stack) {
