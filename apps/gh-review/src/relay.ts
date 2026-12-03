@@ -23,6 +23,7 @@ export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promis
   if (!relay) throw new Error('relay is off. Add "relay": {} to your config to run it from the board.');
   if (stage && !STAGES.includes(stage)) throw new Error(`${stage} isn't a relay stage.`);
   const command = relay.command?.length ? relay.command : RELAY_RUN;
+  if (stage && !(await knowsOnly(command))) throw new Error('This relay predates --only. Rebuild relay from main to run one stage again.');
   const label = stage ? `relay ${stage}` : auto ? 'relay (auto)' : 'relay';
   // One stage again carries on from the last run's progress, so the other stages keep how they came out.
   const last = stage ? listRuns().find((r) => r.prUrl === pr.url && r.action === 'relay') : undefined;
@@ -32,6 +33,33 @@ export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promis
     if (carried) writeFileSync(progressFile(log), carried);
     return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage };
   });
+}
+
+const onlyProbe = new Map<string, Promise<boolean>>();
+
+/** Whether `relay run` takes --only, from its help. A command that isn't `… run …` is taken on trust. */
+function knowsOnly(command: string[]): Promise<boolean> {
+  const at = command.indexOf('run');
+  if (at < 0) return Promise.resolve(true);
+  const help = [...command.slice(0, at + 1), '-h'];
+  const key = help.join('\0');
+  let known = onlyProbe.get(key);
+  if (!known) {
+    known = (async () => {
+      try {
+        const p = Bun.spawn(help, { stdout: 'pipe', stderr: 'pipe' });
+        const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+        await p.exited;
+        return /-only\b/.test(out + err);
+      } catch {
+        return false;
+      }
+    })();
+    // Only a yes sticks, so rebuilding relay doesn't need a gh-review restart.
+    known.then((yes) => yes || onlyProbe.delete(key));
+    onlyProbe.set(key, known);
+  }
+  return known;
 }
 
 export const progressFile = (log: string) => `${log}.progress.jsonl`;
