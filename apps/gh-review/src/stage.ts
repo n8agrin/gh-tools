@@ -35,7 +35,7 @@ export interface Relay {
   stuck: boolean;
   securityOpen: boolean;
   needsHuman: boolean;
-  mergeReady: boolean;
+  approved: boolean;
 }
 
 const RISK: Tier[] = ['low', 'medium', 'high'];
@@ -52,7 +52,8 @@ export function relayOf(labels: string[]): Relay {
     stuck: has('review-stuck'),
     securityOpen: has('security-open'),
     needsHuman: has('needs-human'),
-    mergeReady: has('merge-ready'),
+    // relay:merge-ready is the label's old name.
+    approved: has('approved') || has('merge-ready'),
   };
 }
 
@@ -61,7 +62,7 @@ export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
   { key: 'waiting', label: 'Waiting', rule: 'bug pass done, on reviewers, CI or a draft' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
-  { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay merge-ready, nothing in the way' },
+  { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay approved, nothing in the way' },
 ];
 
 /** What the review runs kept here say about one PR's bug passes. */
@@ -99,7 +100,7 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
               ? 'relay review stopped at its round cap, so the approach needs a rethink'
               : null;
   if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
-  if (!pr.isDraft && relay.mergeReady) return { ...base, key: 'ship', next: 'merge', why: `relay says merge-ready: approved on the head, ${ciWord(pr.ci)}, review clean. It can merge now.` };
+  if (!pr.isDraft && relay.approved) return { ...base, key: 'ship', next: 'merge', why: `relay is done and the approvals are in on the head, ${ciWord(pr.ci)}. It can merge now.` };
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
     // GitHub's approval may be one person's; relay's high tier needs two on the head.
     if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: 'Approved, but relay rates it high risk, which needs a second approval.' };
