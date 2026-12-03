@@ -94,7 +94,7 @@ const isSkipped = (p) => state.skipped[p.url] && state.skipped[p.url] >= p.updat
 // Done holds until someone asks for your review again after the time it went there.
 const doneEntry = (p) => state.done.find((d) => d.pr.url === p.url && d.doneAt >= p.requestedAt);
 
-const queued = () => state.prs.filter((p) => !doneEntry(p) && !isSkipped(p));
+const queued = () => state.prs.filter((p) => !doneEntry(p) && !isSkipped(p) && !p.left);
 
 const matches = (p) => {
   const q = state.filter.trim().toLowerCase();
@@ -114,7 +114,7 @@ function doneRows() {
 function visible() {
   if (state.showDone) {
     const all = doneRows();
-    return { active: all, aside: [], activeSections: all.map((p) => ({ rows: [p] })), asideSections: [], stacks: new Map(), all };
+    return { active: all, aside: [], left: [], activeSections: all.map((p) => ({ rows: [p] })), asideSections: [], stacks: new Map(), all };
   }
   // Drafts sink below ready PRs in every sort: they want early eyes, not a sign-off.
   const rows = state.prs
@@ -122,13 +122,17 @@ function visible() {
     .sort((a, b) => a.isDraft - b.isDraft || SORTS[state.sort].fn(a, b));
   // Stacks come from every PR, so a filter or a set-aside layer doesn't change what a stack is.
   const stacks = findStacks(state.prs);
-  const activeSections = groupStacks(rows.filter((p) => !isSkipped(p)), stacks);
+  const activeSections = groupStacks(rows.filter((p) => !isSkipped(p) && !p.left), stacks);
   const asideSections = groupStacks(rows.filter(isSkipped), stacks);
+  // Ones that moved on without you sit in their own section, newest request first, so one key clears them all.
+  const left = rows.filter((p) => p.left && !isSkipped(p)).sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
   // j/k walk rows in the order they're drawn, stacks included.
   const active = activeSections.flatMap((s) => s.rows);
   const aside = asideSections.flatMap((s) => s.rows);
-  return { active, aside, activeSections, asideSections, stacks, all: state.showSkipped ? [...active, ...aside] : active };
+  return { active, aside, left, activeSections, asideSections, stacks, all: [...active, ...left, ...(state.showSkipped ? aside : [])] };
 }
+
+const LEFT_WORD = { merged: 'merged', closed: 'closed', approved: 'approved', unrequested: 'moved on' };
 
 const REVIEW_WORD = { APPROVED: 'you approved', CHANGES_REQUESTED: 'you requested changes', COMMENTED: 'you commented', DISMISSED: 'your review was dismissed' };
 
@@ -143,6 +147,7 @@ function flags(p) {
   else if (state.reviewing.has(p.url)) out.push('review starting');
   if (p.done) out.push(p.done.reason, ...(p.state && p.state !== 'OPEN' ? [p.state.toLowerCase()] : []));
   else {
+    if (p.left === 'unrequested') out.push('request removed');
     if (p.state && p.state !== 'OPEN') out.push(p.state.toLowerCase());
     if (p.reviewDecision === 'APPROVED') out.push('approved');
     if (p.reviewDecision === 'CHANGES_REQUESTED') out.push('changes requested');
@@ -198,10 +203,10 @@ function row(p, stack) {
     : sig && sig.color !== 'green' ? `<span class="sig ${sig.color}${sig.stale ? ' stale' : ''}" title="${esc(sig.reason)}">${sig.color}</span>` : '';
   const ci = CI[p.ci];
   return `
-  <div class="row grid${picked ? ' picked' : ''}${isSkipped(p) ? ' aside' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${p.url === state.selected}">
+  <div class="row grid${picked ? ' picked' : ''}${isSkipped(p) ? ' aside' : ''}${p.left ? ` left ${p.left}` : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${p.url === state.selected}">
     <span class="check" title="Select  space" data-pick>${picked ? '✓' : ''}</span>
     <span class="av" title="@${esc(p.author)}" style="${avatar(p.author)}"></span>
-    <span class="pr">${badge}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}</span>
+    <span class="pr">${badge}${p.left ? `<span class="moved ${p.left}">${LEFT_WORD[p.left]}</span>` : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}</span>
     <span class="status ell${busy(p) ? ' busy' : ''}" title="${esc(st.join(' · '))}">${state.live[p.url] ? '<i class="spin"></i>' : ''}${esc(st.join(' · ') || '—')}${livebar(p)}</span>
     <span class="cm r">${p.comments ?? 0}</span>
     <span class="size r mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span>
@@ -251,7 +256,7 @@ const errorHint = (err) =>
   : 'Press <kbd>r</kbd> to try again.';
 
 function renderList(v) {
-  const { aside, activeSections, asideSections, stacks, all } = v;
+  const { active, aside, left, activeSections, asideSections, stacks, all } = v;
   const list = $('#list');
   if (state.error && !state.prs.length) {
     list.innerHTML = `<div class="empty">Couldn't load your review queue<br><pre>${esc(state.error)}</pre><div>${errorHint(state.error)}</div></div>`;
@@ -264,7 +269,8 @@ function renderList(v) {
     const imp = importable();
     list.innerHTML = `<div class="empty"><b>0</b>${imp ? `Nothing matches. Press <kbd>↵</kbd> or Import to pull ${esc(imp.label)} into the queue.` : state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `Nothing waiting on your review.${aside.length && !state.showSkipped ? ` ${aside.length} set aside, <kbd>h</kbd> shows them.` : ''}`}</div>`;
   } else {
-    let html = HEAD + drawSections(activeSections, stacks);
+    let html = HEAD + (active.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing waiting on your review.</div>`);
+    if (left.length) html += `<div class="section cap">${left.length} approved, merged or moved on without you <span style="text-transform:none"><button class="ghost" data-clear-left>Clear all <kbd>⇧X</kbd></button></span></div>` + left.map((p) => row(p)).join('');
     if (state.showSkipped && aside.length) html += `<div class="section cap">Set aside until they change</div>` + drawSections(asideSections, stacks);
     else if (aside.length) html += `<div class="section cap">${aside.length} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     const done = doneRows().length;
@@ -420,6 +426,7 @@ function allKeys() {
     [['l'], 'Cycle the lane filter: Agent approves, Answer questions, Read it, then all'],
     [['⇧A'], 'Approve the selected PRs that the brief put in Agent approves, after a confirm'],
     [['c'], 'Go to Calibration: how often each lane matched what you did'],
+    [['⇧X'], 'Clear every PR that was approved, merged or closed without you, or whose request was taken off. u brings them back'],
     [['e'], 'Mark the PR done (or, in Done, put one you marked back)'],
     [['x'], 'Set the PR aside until it changes on GitHub'],
     [['u'], 'Undo the last set aside or done'],
@@ -528,6 +535,13 @@ function actionList(multi) {
   return multi ? list.filter((a) => !a.single) : list;
 }
 
+// Marks every PR in the moved-on section done at once; u brings them all back.
+function clearLeft() {
+  const { left } = visible();
+  if (!left.length) return say('Nothing approved or merged without you to clear');
+  markDone(left);
+}
+
 function move(delta) {
   const { all } = visible();
   const i = all.findIndex((p) => p.url === state.selected);
@@ -608,8 +622,7 @@ async function skip() {
   await Promise.all(prs.map((p) => post('/api/skip', { url: p.url, updatedAt: p.updatedAt })));
 }
 
-async function markDone() {
-  const prs = actionTargets();
+async function markDone(prs = actionTargets()) {
   if (!prs.length) return;
   if (state.showDone) {
     const mine = prs.filter((p) => p.done?.reason === 'marked');
@@ -760,6 +773,7 @@ document.addEventListener('keydown', (e) => {
     x: () => skip(),
     e: () => markDone(),
     A: () => approveLane(),
+    X: () => clearLeft(),
     l: () => cycleLane(),
     c: () => (location.href = '/calibration'),
     v: () => ((state.showDone = !state.showDone), (state.selected = null), (state.picked = []), render()),
@@ -801,6 +815,7 @@ $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'l
 $('#list').addEventListener('click', (e) => {
   const gh = e.target.closest('[data-open]');
   if (gh) return e.preventDefault(), openLink(gh.dataset.open);
+  if (e.target.closest('[data-clear-left]')) return clearLeft();
   const r = e.target.closest('.row');
   if (!r) return;
   if (e.target.closest('[data-pick]')) return togglePick(r.dataset.url);

@@ -53,6 +53,25 @@ test('keeps a PR you were asked on and only commented', async () => {
   expect(commentedOnly({ ...n, timelineItems: { nodes: [] } }, 'n8agrin')).toBe(false);
 });
 
+test('keeps a PR that left your requests, marked with why', async () => {
+  const { toPR, stillLeft } = await import('../src/github');
+  const raw = JSON.parse(await Bun.file(`${import.meta.dir}/fixture.json`).text());
+  const base = raw.data.search.nodes.find((n: any) => n?.number === 63877);
+  const prev = toPR(base, 'n8agrin');
+  // A teammate's approval cleared the team request.
+  const gone = { ...base, reviewRequests: { nodes: [] }, viewerLatestReview: null };
+  const left = (n: any) => {
+    const out = stillLeft(prev, n, 'n8agrin');
+    return 'pr' in out ? out.pr : null;
+  };
+  expect(left({ ...gone, reviewDecision: 'APPROVED' })).toMatchObject({ left: 'approved', requestedVia: ['frontend'], requestedAt: prev.requestedAt });
+  expect(left({ ...gone, state: 'MERGED', reviewDecision: 'APPROVED' })?.left).toBe('merged');
+  expect(left({ ...gone, state: 'CLOSED' })?.left).toBe('closed');
+  expect(left({ ...gone, reviewDecision: 'REVIEW_REQUIRED' })?.left).toBe('unrequested');
+  // Your own approval sends it to Done instead.
+  expect(stillLeft(prev, { ...gone, viewerLatestReview: { state: 'APPROVED', submittedAt: '2026-12-01T00:00:00Z' } }, 'n8agrin')).toHaveProperty('reviewed.review', 'APPROVED');
+});
+
 test('a submitted Copilot review counts as a bug pass', async () => {
   const { hasCopilotReview } = await import('../src/github');
   expect(hasCopilotReview([{ author: { login: 'copilot-pull-request-reviewer' }, state: 'COMMENTED' }])).toBe(true);
