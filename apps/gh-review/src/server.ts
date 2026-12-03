@@ -98,15 +98,19 @@ async function freshMerged() {
 }
 
 /** Your own open PRs, the same way. */
+// Why the latest fetch failed, so a page reading the cache after the watcher's refetch still sees it's stale.
+let mineError: string | null = null;
 async function freshMine() {
   try {
     const q = await fetchMine();
     saveMine(q);
+    mineError = null;
     return q;
   } catch (e) {
+    mineError = (e as Error).message;
     const cached = cachedMine();
     if (!cached) throw e;
-    return { ...cached, error: (e as Error).message };
+    return { ...cached, error: mineError };
   }
 }
 
@@ -134,7 +138,7 @@ function mineEvents(req: Request) {
         }
       };
       send('retry: 5000\n\n');
-      off = watcher.subscribe((changed) => send(`event: mine\ndata: ${JSON.stringify({ changed })}\n\n`));
+      off = watcher.subscribe(({ type, ...data }) => send(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
       ping = setInterval(() => send(': ping\n\n'), 25_000);
     },
     cancel: close,
@@ -173,7 +177,7 @@ const server = Bun.serve({
         const extra = async (prs: MyPR[]) => ({ merged, mergedError, aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...(await pageConfig()) });
         if (new URL(req.url).searchParams.has('cached')) {
           const cached = cachedMine() ?? { prs: [], viewer: '', fetchedAt: null };
-          return json({ ...cached, ...(await extra(cached.prs)) });
+          return json({ ...cached, ...(mineError ? { error: mineError } : {}), ...(await extra(cached.prs)) });
         }
         // Only the board shows merged PRs, so only it pays for the search.
         const [q] = await Promise.all([freshMine(), new URL(req.url).searchParams.has('merged') ? freshMerged() : null]);

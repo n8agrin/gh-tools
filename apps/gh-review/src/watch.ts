@@ -8,7 +8,8 @@ const MAX_WAIT_MS = 5 * 60_000;
 /** Below this many GraphQL points left, wait for the hour to refill so the pages' own fetches keep working. */
 const FLOOR = 500;
 
-const sig = (p: PulsePR) => `${p.state} ${p.isDraft} ${p.updatedAt} ${p.ci}`;
+// Only CONFLICTING counts from mergeable: GitHub answers UNKNOWN while it works it out, which would refetch for nothing.
+const sig = (p: PulsePR) => `${p.state} ${p.isDraft} ${p.updatedAt} ${p.ci} ${p.conflicting}`;
 
 /** The PRs that changed between two looks: new, gone, or moved on. */
 export function changedPRs(prev: PulsePR[], next: PulsePR[]): string[] {
@@ -24,8 +25,8 @@ export function mergedFrom(prs: PulsePR[]): Merged[] {
 
 /** Both lists, one entry per PR, the first list's entry winning. Entries older than the merged search's two days drop. */
 export function unionMerged(a: Merged[], b: Merged[], now = Date.now()): Merged[] {
-  const seen = new Set(a.map((m) => m.url));
-  return [...a, ...b.filter((m) => !seen.has(m.url) && now - Date.parse(m.mergedAt) < 2 * 86_400_000)];
+  const seen = new Set<string>();
+  return [...a, ...b].filter((m) => !seen.has(m.url) && (seen.add(m.url), now - Date.parse(m.mergedAt) < 2 * 86_400_000));
 }
 
 /** How long to wait before the next look: longer after failures, and until the refill when points run low. */
@@ -35,12 +36,16 @@ export function nextWait(o: { failures: number; remaining?: number; resetAt?: st
   return EVERY_MS;
 }
 
-type Listener = (changed: string[]) => void;
+/** What a page hears: a change to refetch for, or whether looks are going every 15 seconds right now. */
+export type WatchEvent = { type: 'mine'; changed: string[] } | { type: 'live' } | { type: 'paused'; until: string };
+type Listener = (e: WatchEvent) => void;
 
 /** Looks only while someone is listening, so a closed board costs nothing. The first look of each stretch is the baseline. */
 export class Watcher {
   private listeners = new Set<Listener>();
   private running = false;
+  /** Set while a backoff stretches the wait past the usual 15 seconds, so a page that joins then isn't told it's live. */
+  private pausedUntil: number | null = null;
 
   constructor(
     private look: () => Promise<Pulse>,
@@ -50,6 +55,7 @@ export class Watcher {
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
+    fn(this.pausedUntil ? { type: 'paused', until: new Date(this.pausedUntil).toISOString() } : { type: 'live' });
     if (!this.running) this.loop();
     return () => this.listeners.delete(fn);
   }
@@ -68,7 +74,7 @@ export class Watcher {
         if (changed.length) {
           // The pages still hear about it when the refresh fails; they show the cache's error.
           await this.onChange(changed, pulse).catch((e) => console.error(`board watch refresh: ${(e as Error).message}`));
-          for (const fn of this.listeners) fn(changed);
+          this.tell({ type: 'mine', changed });
         }
         wait = nextWait({ failures, remaining: pulse.remaining, resetAt: pulse.resetAt });
       } catch (e) {
@@ -76,8 +82,16 @@ export class Watcher {
         wait = nextWait({ failures });
         console.error(`board watch: ${(e as Error).message}`);
       }
+      const paused = wait > EVERY_MS ? Date.now() + wait : null;
+      if (!!paused !== !!this.pausedUntil) this.tell(paused ? { type: 'paused', until: new Date(paused).toISOString() } : { type: 'live' });
+      this.pausedUntil = paused;
       await this.sleep(wait);
     }
     this.running = false;
+    this.pausedUntil = null;
+  }
+
+  private tell(e: WatchEvent) {
+    for (const fn of this.listeners) fn(e);
   }
 }

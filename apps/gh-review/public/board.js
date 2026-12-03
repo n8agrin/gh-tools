@@ -23,6 +23,7 @@ const state = {
   stages: {},
   merged: null,
   watching: false,
+  pausedUntil: null,
   mergedError: null,
   // Remembered per browser; it's only how the lane looks.
   doneOpen: (() => {
@@ -279,7 +280,7 @@ function render() {
   const when = state.fetchedAt ? new Date(state.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   const stale = state.error && state.prs.length;
   $('#fetched').textContent = state.loading ? 'Refreshing…' : stale ? `Couldn't refresh, showing ${when}` : when ? `${state.watching ? 'Live, updated' : 'Updated'} ${when}` : '';
-  $('#fetched').title = stale ? state.error : state.watching ? 'Watching GitHub every 15 seconds' : '';
+  $('#fetched').title = stale ? state.error : state.watching ? 'Watching GitHub every 15 seconds' : state.pausedUntil ? `GitHub is slow or low on points, so the next look is at ${new Date(state.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('#fetched').classList.toggle('stale', !!stale);
   $('#theme').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
   const needs = open.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
@@ -311,17 +312,30 @@ async function load() {
   render();
 }
 
-// The server looks at GitHub every few seconds while this page is open and says when one of your PRs changed.
-// It has already refetched by then, so the page reads the cache. EventSource reconnects by itself after a restart.
+// The server looks at GitHub every few seconds while this page is open and visible, and says when one of your PRs changed.
+// It has already refetched by then, so the page reads the cache. A hidden tab lets go, so it holds no connection and costs no points.
+let events = null;
 function watchMine() {
-  const events = new EventSource('/api/mine/events');
-  events.onopen = () => ((state.watching = true), render());
+  if (events || document.hidden) return;
+  events = new EventSource('/api/mine/events');
+  let opened = false;
+  // Changes while the line was down (a restart, a hidden tab) sent nothing, so a reconnect catches up first.
+  events.onopen = () => (opened ? load() : (opened = true));
   events.onerror = () => ((state.watching = false), render());
+  const live = (on, until = null) => ((state.watching = on), (state.pausedUntil = until), render());
+  events.addEventListener('live', () => live(true));
+  events.addEventListener('paused', (e) => live(false, JSON.parse(e.data).until));
   events.addEventListener('mine', async () => {
     const res = await fetch('/api/mine?cached=1').then((r) => r.json()).catch(() => null);
-    if (res?.prs) apply(res), render();
+    if (res?.prs) apply(res), live(true);
   });
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return watchMine(), state.fetchedAt && Date.now() - Date.parse(state.fetchedAt) > 15_000 && load();
+  events?.close();
+  events = null;
+  state.watching = false;
+});
 
 async function pollRuns() {
   const had = state.runs.some((r) => r.status === 'running') || state.reviewing.size || Object.keys(state.live).length;
