@@ -2,6 +2,7 @@
 // /api/mine answer as the list, plus the stage the server worked out for each PR. Nothing here
 // drags: a stage comes from GitHub and the bug-hunt runs, so the button on a card is how it moves.
 import { openLink } from './open.js';
+import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
@@ -422,3 +423,6 @@ const pending = sessionStorage.getItem('toast');
 if (pending) sessionStorage.removeItem('toast'), (state.status = pending);
 load();
 pollRuns();
+
+// Review-request notifications reach you from this page too, not only from the queue.
+watchQueue();

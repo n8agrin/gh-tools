@@ -1,6 +1,7 @@
 // The page for one PR, laid out as PR Page v3: a checklist of what to read on the left, and on the right
 // either the brief (risk, description, how it works, taste questions), one file with its notes and diff, or a finish screen.
 import { openLink, routeGitHubLinks } from './open.js';
+import { watchQueue } from './notify.js';
 import { inline, markdown } from './md.js';
 import { initChat } from './chat.js';
 import { findStacks } from './stacks.js';
@@ -2296,3 +2297,6 @@ grip($('#grip-run'), $('#rundrawer'), 'runWidth', 260, 700, true);
 
 const chat = initChat(url);
 load();
+
+// Review-request notifications reach you from this page too, not only from the queue.
+watchQueue();
