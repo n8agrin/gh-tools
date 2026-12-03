@@ -22,6 +22,7 @@ const state = {
   prs: [],
   stages: {},
   merged: null,
+  watching: false,
   mergedError: null,
   // Remembered per browser; it's only how the lane looks.
   doneOpen: (() => {
@@ -277,8 +278,8 @@ function render() {
   document.title = open.length ? `(${open.length}) Board` : 'Board';
   const when = state.fetchedAt ? new Date(state.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   const stale = state.error && state.prs.length;
-  $('#fetched').textContent = state.loading ? 'Refreshing…' : stale ? `Couldn't refresh, showing ${when}` : when ? `Updated ${when}` : '';
-  $('#fetched').title = stale ? state.error : '';
+  $('#fetched').textContent = state.loading ? 'Refreshing…' : stale ? `Couldn't refresh, showing ${when}` : when ? `${state.watching ? 'Live, updated' : 'Updated'} ${when}` : '';
+  $('#fetched').title = stale ? state.error : state.watching ? 'Watching GitHub every 15 seconds' : '';
   $('#fetched').classList.toggle('stale', !!stale);
   $('#theme').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
   const needs = open.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
@@ -308,6 +309,18 @@ async function load() {
   }
   state.loading = false;
   render();
+}
+
+// The server looks at GitHub every few seconds while this page is open and says when one of your PRs changed.
+// It has already refetched by then, so the page reads the cache. EventSource reconnects by itself after a restart.
+function watchMine() {
+  const events = new EventSource('/api/mine/events');
+  events.onopen = () => ((state.watching = true), render());
+  events.onerror = () => ((state.watching = false), render());
+  events.addEventListener('mine', async () => {
+    const res = await fetch('/api/mine?cached=1').then((r) => r.json()).catch(() => null);
+    if (res?.prs) apply(res), render();
+  });
 }
 
 async function pollRuns() {
@@ -505,6 +518,7 @@ const pending = sessionStorage.getItem('toast');
 if (pending) sessionStorage.removeItem('toast'), (state.status = pending);
 load();
 pollRuns();
+watchMine();
 
 // Review-request notifications reach you from this page too, not only from the queue.
 watchQueue();

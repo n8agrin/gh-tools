@@ -6,13 +6,14 @@ import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
-import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
+import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchPulse, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
 import { CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
 import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
 import { autoLimits, autoPick, headKey, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
-import { refusePost } from './origin';
+import { refuseForeign, refusePost } from './origin';
+import { mergedFrom, unionMerged, Watcher } from './watch';
 import { localSlot, releaseSlot, slotBlockers, takeSlot } from './local';
 import { openCommand, sessionState, startTunnel, stopTunnel, tunnelRunning } from './session';
 
@@ -85,9 +86,11 @@ async function freshMentions() {
 // Your merged PRs for the board's Done lane: the last good answer (null until there is one), and why the latest fetch failed.
 let merged: Merged[] | null = null;
 let mergedError: string | null = null;
+// Merges the board watcher saw before the merged search did.
+let seenMerged: Merged[] = [];
 async function freshMerged() {
   try {
-    merged = await fetchMerged();
+    merged = unionMerged(await fetchMerged(), seenMerged);
     mergedError = null;
   } catch (e) {
     mergedError = (e as Error).message;
@@ -107,6 +110,38 @@ async function freshMine() {
   }
 }
 
+// While a board is open: a cheap look every few seconds, and on any change a fresh My PRs for the pages to read from the cache.
+const watcher = new Watcher(fetchPulse, async (_changed, pulse) => {
+  seenMerged = unionMerged(mergedFrom(pulse.prs), seenMerged);
+  if (merged) merged = unionMerged(merged, seenMerged);
+  await freshMine();
+});
+const encoder = new TextEncoder();
+
+/** A page's line to the watcher: an event each time your open PRs change, and a ping that keeps proxies from closing it. */
+function mineEvents(req: Request) {
+  let off = () => {};
+  let ping: Timer | undefined;
+  const close = () => (off(), clearInterval(ping));
+  req.signal.addEventListener('abort', close);
+  const stream = new ReadableStream({
+    start(c) {
+      const send = (s: string) => {
+        try {
+          c.enqueue(encoder.encode(s));
+        } catch {
+          close();
+        }
+      };
+      send('retry: 5000\n\n');
+      off = watcher.subscribe((changed) => send(`event: mine\ndata: ${JSON.stringify({ changed })}\n\n`));
+      ping = setInterval(() => send(': ping\n\n'), 25_000);
+    },
+    cancel: close,
+  });
+  return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+}
+
 markInterrupted();
 await resumeRuns();
 
@@ -114,9 +149,17 @@ const server = Bun.serve({
   port: PORT,
   hostname: '127.0.0.1',
   idleTimeout: 60,
-  async fetch(req) {
+  async fetch(req, srv) {
     const { pathname } = new URL(req.url);
     try {
+      if (pathname === '/api/mine/events') {
+        // Another website could otherwise keep the watcher looking. The demo's fixture never changes, so it gets no stream.
+        const refused = refuseForeign(req.headers);
+        if (refused) return json({ error: refused }, 403);
+        if (process.env.GH_REVIEW_MINE_FIXTURE) return new Response(null, { status: 204 });
+        srv.timeout(req, 0);
+        return mineEvents(req);
+      }
       if (pathname === '/api/queue') {
         // ?cached=1 answers from the local copy so the page draws before GitHub replies.
         const extra = () => ({ skipped: getSkipped(), actions: loadedActions, done: listDone(), reviews: reviewSummaries(), live: liveReviews(), ...page });
