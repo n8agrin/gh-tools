@@ -4,7 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
-import { mergedSearch, mergedToday } from './merged.js';
+import { mergedToday } from './merged.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
 const STAGES = [
@@ -22,6 +22,14 @@ const state = {
   stages: {},
   merged: null,
   mergedError: null,
+  // Remembered per browser; it's only how the lane looks.
+  doneOpen: (() => {
+    try {
+      return localStorage.getItem('boardDone') !== 'folded';
+    } catch {
+      return true;
+    }
+  })(),
   aside: {},
   actions: [],
   runs: [],
@@ -163,13 +171,36 @@ function ladder(s, rows, stacks) {
   return `<div class="ladder"><span>Stack of ${s.size}</span><span class="pips">${pips}</span><span class="n">${rows.length} here</span></div>`;
 }
 
-/** The row above each column's header. Only Ship's has anything: what already left the board today. Every column gets one so the headers line up. */
-function over(key) {
-  if (key !== 'ship') return '<div class="over"></div>';
-  // Never a confident 0 when the search failed or hasn't answered yet.
-  const today = state.merged && mergedToday(state.merged);
-  const title = state.mergedError ? `Couldn't check GitHub: ${state.mergedError}` : !today ? 'Checking GitHub…' : today.map((m) => m.title).join('\n') || 'Nothing merged yet today';
-  return `<div class="over"><button class="merged" data-merged title="${esc(title)}"><b>${today && !state.mergedError ? today.length : '–'}</b> merged today</button></div>`;
+/** The Done lane, right of Ship: your PRs merged today, newest first. Its cards open on GitHub and sit outside the keys' walk. */
+function doneCol() {
+  const q = state.filter.trim().toLowerCase();
+  const all = state.merged ? mergedToday(state.merged) : [];
+  const today = all.filter((m) => !q || [m.title, m.repo, `#${m.number}`, 'done'].some((s) => s.toLowerCase().includes(q)));
+  // A failed refresh keeps the last good list, with the error on the header; never a confident 0 before the first answer.
+  const stale = state.mergedError ? `Couldn't refresh from GitHub: ${state.mergedError}` : '';
+  const n = state.merged ? today.length : '–';
+  const head = `<button class="colh fold" data-done-fold title="${esc([state.doneOpen ? 'Fold Done (d)' : 'Show Done (d)', stale].filter(Boolean).join('\n'))}"><span class="t"><i></i>Done<span class="n">${n}${stale ? ' ⚠' : ''}</span></span>${state.doneOpen ? '<span class="d">merged today, clears at midnight</span>' : ''}</button>`;
+  if (!state.doneOpen) return `<div class="col s-done folded" data-col="done">${head}</div>`;
+  const empty = !state.merged ? (stale ? "couldn't check GitHub" : 'checking GitHub…') : all.length ? 'nothing here' : 'nothing merged yet today';
+  const body =
+    today
+      .map(
+        (m) => `<div class="card done-card" data-done-url="${esc(m.url)}" title="Open on GitHub">
+    <div class="m1"><span class="ref mono">${esc(m.repo.split('/')[1])}#${m.number}</span></div>
+    <div class="ttl">${esc(m.title)}</div>
+    <div class="m2"><span class="note">merged</span><span class="ag" title="merged ${new Date(m.mergedAt).toLocaleString()}">${age(m.mergedAt)}</span></div>
+  </div>`,
+      )
+      .join('') || `<div class="empty">${empty}</div>`;
+  return `<div class="col s-done" data-col="done">${head}${body}</div>`;
+}
+
+function toggleDone() {
+  state.doneOpen = !state.doneOpen;
+  try {
+    localStorage.setItem('boardDone', state.doneOpen ? 'open' : 'folded');
+  } catch {}
+  render();
 }
 
 function renderBoard(v) {
@@ -196,9 +227,9 @@ function renderBoard(v) {
       }
       const hidden = c.cards.length - Math.min(c.cards.length, c.shown);
       const more = hidden ? `<button class="more" data-more="${c.key}"><kbd>→</kbd>${hidden} more</button>` : state.expanded.has(c.key) && c.cards.length > SHOW ? `<button class="more" data-more="${c.key}"><kbd>←</kbd>fewer</button>` : '';
-      return `<div class="col s-${c.key}" data-col="${c.key}">${over(c.key)}<div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
+      return `<div class="col s-${c.key}" data-col="${c.key}"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
     })
-    .join('')}</div>`;
+    .join('')}${doneCol()}</div>`;
   main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -219,6 +250,7 @@ const KEYS = [
   [['esc'], 'Clear the filter'],
   [['v', 'm'], 'The same PRs as a list, on My PRs'],
   [['q'], 'Go to the review queue'],
+  [['d'], 'Fold or show Done, your PRs merged today'],
   [['t'], 'Switch between dark and light'],
   [['r'], 'Refresh from GitHub'],
   [['?'], 'Show or hide this list'],
@@ -425,6 +457,7 @@ document.addEventListener('keydown', (e) => {
     v: () => (location.href = '/mine'),
     m: () => (location.href = '/mine'),
     q: () => (location.href = '/queue'),
+    d: () => toggleDone(),
     t: () => setTheme(state.theme === 'dark' ? 'light' : 'dark'),
     Escape: () => state.filter && ((search.value = ''), (state.filter = ''), render()),
     '/': () => search.focus(),
@@ -442,7 +475,9 @@ $('#board').addEventListener('click', (e) => {
     state.expanded.has(key) ? state.expanded.delete(key) : state.expanded.add(key);
     return render();
   }
-  if (e.target.closest('[data-merged]')) return openLink(mergedSearch());
+  if (e.target.closest('[data-done-fold]')) return toggleDone();
+  const done = e.target.closest('[data-done-url]');
+  if (done) return openLink(done.dataset.doneUrl);
   const c = e.target.closest('.card');
   if (!c) return;
   const p = state.prs.find((x) => x.url === c.dataset.url);
@@ -461,6 +496,9 @@ $('#board').addEventListener('click', (e) => {
 
 window.addEventListener('focus', () => state.fetchedAt && Date.now() - Date.parse(state.fetchedAt) > 60_000 && load());
 setInterval(() => !state.loading && state.fetchedAt && Date.now() - Date.parse(state.fetchedAt) > 5 * 60_000 && load(), 60_000);
+// Done is today's merges, so it empties at local midnight even if nothing else redraws the page.
+let day = new Date().toDateString();
+setInterval(() => day !== new Date().toDateString() && ((day = new Date().toDateString()), render()), 60_000);
 setInterval(pollRuns, 3000);
 const pending = sessionStorage.getItem('toast');
 if (pending) sessionStorage.removeItem('toast'), (state.status = pending);

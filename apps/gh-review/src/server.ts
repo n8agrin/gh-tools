@@ -82,7 +82,7 @@ async function freshMentions() {
   }
 }
 
-// Your merged PRs for the board's count: the last good answer (null until there is one), and why the latest fetch failed.
+// Your merged PRs for the board's Done lane: the last good answer (null until there is one), and why the latest fetch failed.
 let merged: Merged[] | null = null;
 let mergedError: string | null = null;
 async function freshMerged() {
@@ -131,7 +131,7 @@ const server = Bun.serve({
           const cached = cachedMine() ?? { prs: [], viewer: '', fetchedAt: null };
           return json({ ...cached, ...(await extra(cached.prs)) });
         }
-        // Only the board shows the merged count, so only it pays for the search.
+        // Only the board shows merged PRs, so only it pays for the search.
         const [q] = await Promise.all([freshMine(), new URL(req.url).searchParams.has('merged') ? freshMerged() : null]);
         return json({ ...q, ...(await extra(q.prs)) });
       }
