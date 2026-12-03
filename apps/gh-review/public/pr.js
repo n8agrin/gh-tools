@@ -1,6 +1,6 @@
 // The page for one PR, laid out as PR Page v3: a checklist of what to read on the left, and on the right
 // either the brief (risk, description, how it works, taste questions), one file with its notes and diff, or a finish screen.
-import { openLink } from './open.js';
+import { openLink, routeGitHubLinks } from './open.js';
 import { inline, markdown } from './md.js';
 import { initChat } from './chat.js';
 import { findStacks } from './stacks.js';
@@ -2049,6 +2049,7 @@ const pending = sessionStorage.getItem('toast');
 status(pending ?? 'Read the brief first, then work down the list');
 if (pending) sessionStorage.removeItem('toast');
 $('#github').addEventListener('click', (e) => (e.preventDefault(), openLink(url)));
+routeGitHubLinks(document);
 $('#theme').addEventListener('click', toggleTheme);
 drawTheme();
 $('#font').addEventListener('click', nextFont);
