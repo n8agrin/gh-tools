@@ -30,9 +30,25 @@ test('prompt paths are relative to the app unless absolute or under ~', () => {
 
 test('the pages get the bug-pass label, the board review and the default repo from your config', async () => {
   writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b', 'c/d': '~/d' }, checks: [] }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: null, boardReview: [], defaultRepo: 'a/b' });
-  writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b' }, checks: [], reviewedLabel: 'bug-pass', boardReview: ['bughunt'], defaultRepo: 'c/d' }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', boardReview: ['bughunt'], defaultRepo: 'c/d' });
+  expect(await pageConfig()).toEqual({ reviewedLabel: null, boardReview: [], relay: false, defaultRepo: 'a/b' });
+  writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b' }, checks: [], reviewedLabel: 'bug-pass', boardReview: ['bughunt'], relay: {}, defaultRepo: 'c/d' }));
+  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', boardReview: ['bughunt'], relay: true, defaultRepo: 'c/d' });
+});
+
+test("relay runs only once your config turns it on, with the PR filled into its command", async () => {
+  const { startRelay, RELAY_RUN } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const pr = { url: 'https://github.com/a/b/pull/7', repo: 'a/b', number: 7, title: 't', author: 'me' } as any;
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [] }));
+  await expect(startRelay(pr)).rejects.toThrow('relay is off');
+  expect(RELAY_RUN).toEqual(['relay', 'run', '--repo', '{repo}', '{number}']);
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['echo', 'relay', '--repo', '{repo}', '{number}'] } }));
+  const run = await startRelay(pr);
+  expect(run).toMatchObject({ action: 'relay', prUrl: pr.url, status: 'running' });
+  // A second click while it runs doesn't start another.
+  expect((await startRelay(pr)).startedAt).toBe(run.startedAt);
+  for (let i = 0; i < 50 && listRuns().find((r) => r.prUrl === pr.url)?.status === 'running'; i++) await Bun.sleep(20);
+  expect(listRuns().find((r) => r.prUrl === pr.url && r.action === 'relay')).toMatchObject({ status: 'done', tail: 'relay --repo a/b 7' });
 });
 
 test('the example config names nobody\'s repos, labels or skills', async () => {

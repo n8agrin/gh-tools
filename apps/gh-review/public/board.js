@@ -25,6 +25,7 @@ const state = {
   reviewing: new Set(),
   reviewedLabel: null,
   boardReview: [],
+  relay: false,
   fetchedAt: null,
   error: null,
   loading: true,
@@ -52,7 +53,11 @@ function age(iso) {
 }
 
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
-const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false };
+const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false };
+/** The newest relay run started from here on this PR, if any. */
+const relayRun = (p) => state.runs.find((r) => r.prUrl === p.url && r.action === 'relay');
+/** relay has run once its labels are on the PR, or a run started here finished before GitHub caught up. */
+const relayRan = (p) => stageOf(p).relayRan || relayRun(p)?.status === 'done';
 
 const matches = (p) => {
   const q = state.filter.trim().toLowerCase();
@@ -103,6 +108,7 @@ function note(p) {
   else if (s.key === 'ship') bits.push('approved');
   if (s.findings) bits.push(plural(s.findings, 'finding'));
   if (s.risk) bits.push(`${s.risk} risk`);
+  if (relayRun(p)?.status === 'failed') bits.push('relay failed');
   return { busy: false, text: bits.join(' · ') };
 }
 
@@ -118,10 +124,17 @@ function card(p, stack) {
   const n = note(p);
   const selected = p.url === state.selected;
   const primary = PRIMARY[s.next] ?? PRIMARY.nudge;
+  const rr = relayRun(p);
+  const relay = !state.relay
+    ? ''
+    : rr?.status === 'running'
+      ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} running</span></button>`
+      : `<button data-do="relay" class="relay" title="${esc(rr?.status === 'failed' ? `The last run failed:\n${rr.tail ?? ''}` : "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
   const open = selected
     ? `<div class="why">${esc(s.why)}</div>
        <div class="acts">
          <button data-do="primary" class="primary">${esc(primary[0])}<kbd>${esc(primary[1])}</kbd></button>
+         ${relay}
          <div class="row2"><button data-do="page">PR page <kbd>↵</kbd></button>${s.next !== 'hunt' ? '<button data-do="review">Review <kbd>⇧R</kbd></button>' : ''}<button data-do="aside">Aside <kbd>x</kbd></button>${primary[1] !== 'o' ? '<button data-do="github">GitHub <kbd>o</kbd></button>' : ''}</div>
        </div>`
     : '';
@@ -183,6 +196,7 @@ const KEYS = [
   [['↵'], 'Open the PR page (a click selects, a second click opens)'],
   [['o'], 'Open the PR on GitHub, which is where merging happens'],
   [['⇧R'], 'Run review on the PR'],
+  [['⇧L'], "Run relay's whole pipeline on the PR, with relay in your config"],
   [['x'], 'Set the PR aside until it changes'],
   [['u'], 'Undo the last set aside'],
   [['/'], 'Filter by title, repo, #number, stage, label or reviewer'],
@@ -230,7 +244,7 @@ function render() {
 
 const say = (msg) => ((state.status = msg), render());
 
-const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
+const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], relay: !!res.relay, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
 
 async function load() {
   state.loading = true;
@@ -249,7 +263,10 @@ async function load() {
 
 async function pollRuns() {
   const had = state.runs.some((r) => r.status === 'running') || state.reviewing.size || Object.keys(state.live).length;
+  const wasRunning = new Set(state.runs.filter((r) => r.status === 'running').map((r) => `${r.prUrl} ${r.action}`));
   state.runs = await fetch('/api/runs').then((r) => r.json()).catch(() => state.runs);
+  // relay labels the PR as it goes, so a relay run that just ended means the stages need asking again.
+  if (state.runs.some((r) => r.action === 'relay' && r.status !== 'running' && wasRunning.has(`${r.prUrl} relay`))) return load();
   const live = await fetch('/api/live').then((r) => (r.ok ? r.json() : {})).catch(() => state.live);
   // A review that just finished may have moved its PR to another column, so ask for the stages again.
   const finished = Object.keys(state.live).some((u) => !live[u]);
@@ -332,6 +349,14 @@ async function runAction(a, p = current()) {
   pollRuns();
 }
 
+async function relay(p = current()) {
+  if (!p || !state.relay || relayRun(p)?.status === 'running') return;
+  const again = relayRan(p);
+  const res = await post('/api/relay', { url: p.url });
+  say(res.error ?? `relay ${again ? 'started again' : 'started'} on #${p.number} · it pushes fixes and comments on the PR as it goes`);
+  pollRuns();
+}
+
 async function review(p = current()) {
   if (!p) return;
   state.reviewing.add(p.url);
@@ -377,6 +402,7 @@ document.addEventListener('keydown', (e) => {
     Enter: () => openPage(),
     o: () => openGitHub(),
     R: () => review(),
+    L: () => relay(),
     x: () => setAside(),
     u: () => undo(),
     r: () => load(),
@@ -406,7 +432,7 @@ $('#board').addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]');
   if (b) {
     const s = stageOf(p);
-    const run = { primary: () => (PRIMARY[s.next] ?? PRIMARY.nudge)[2](), page: () => openPage(p), review: () => review(p), aside: () => setAside(p), github: () => openGitHub(p) }[b.dataset.do];
+    const run = { primary: () => (PRIMARY[s.next] ?? PRIMARY.nudge)[2](), page: () => openPage(p), review: () => review(p), relay: () => relay(p), aside: () => setAside(p), github: () => openGitHub(p) }[b.dataset.do];
     state.selected = p.url;
     return run?.();
   }

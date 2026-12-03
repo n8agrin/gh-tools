@@ -36,6 +36,8 @@
 .card .acts button.primary { color: var(--bg); background: var(--strong); border-color: var(--strong); font-weight: 600; }
 .card .acts button kbd { font-size: 10.5px; }
 .card .acts button.primary kbd { color: inherit; border-color: transparent; opacity: .7; }
+.card .acts button.relay { color: var(--edge); border-color: var(--edge); font-weight: 500; }
+.card .acts button.relay:disabled { color: var(--amber); border-color: var(--line); cursor: default; }
 .card .acts .row2 { display: flex; flex-wrap: wrap; gap: 4px; }
 .card .acts .row2 button { flex: 1 1 auto; justify-content: center; }
 

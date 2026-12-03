@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { Action } from './actions';
 import type { Auto } from './auto';
+import type { RelayAuto } from './relay';
 import { HOME } from './db';
 import type { RedPath } from './signal';
 
@@ -67,6 +68,15 @@ export interface Local {
   start: string[];
 }
 
+/** relay (n8agrin/relay), whose whole pipeline the board's Relay button runs on a PR. */
+export interface Relay {
+  /** The command, with {url}, {repo} and {number} filled in, like ["~/src/relay/relay", "run", "--repo", "{repo}", "{number}"].
+   * Defaults to `relay run` from your PATH. */
+  command?: string[];
+  /** Start relay by itself on each PR of yours opened after this is turned on, once per PR, like {"repos": ["owner/repo"]}. Off without it. */
+  auto?: RelayAuto;
+}
+
 export interface Config {
   /** Where your clone of each repo lives, like {"owner/repo": "~/src/repo"}. Reviews and chats check out worktrees from it. */
   checkouts: Record<string, string>;
@@ -91,6 +101,8 @@ export interface Config {
   local?: Record<string, Local>;
   /** Review each new request as it arrives, like {"perDay": 20, "atOnce": 2}. Off without it. */
   auto?: Auto;
+  /** Puts a Relay button on the board's cards. relay pushes fixes and comments on the PR, so it's off without this. */
+  relay?: Relay;
 }
 
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, homedir());
@@ -122,7 +134,7 @@ export async function loadConfig(): Promise<Config> {
 /** What the pages need from your config. */
 export async function pageConfig() {
   const c = await loadConfig();
-  return { reviewedLabel: c.reviewedLabel ?? null, boardReview: c.boardReview ?? [], defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
+  return { reviewedLabel: c.reviewedLabel ?? null, boardReview: c.boardReview ?? [], relay: !!c.relay, defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
 }
 
 /** Used when your config doesn't list danger areas. */
