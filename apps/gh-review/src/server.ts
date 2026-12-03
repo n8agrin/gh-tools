@@ -379,11 +379,11 @@ const server = Bun.serve({
           return json(chatState(body.url));
         }
         if (pathname === '/api/relay') {
-          // relay's whole pipeline, only from a click on the board. It pushes and comments on the PR.
+          // relay's whole pipeline, or one stage of it, only from a click. It pushes and comments on the PR.
           const pr = cachedPR(body.url);
           if (!pr) return json({ error: 'unknown PR' }, 400);
           try {
-            return json(await startRelay(pr));
+            return json(await startRelay(pr, false, typeof body.stage === 'string' ? body.stage : ''));
           } catch (e) {
             return json({ error: (e as Error).message }, 400);
           }
