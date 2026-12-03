@@ -65,7 +65,7 @@ export function relayOf(labels: string[]): Relay {
 /** Left to right, which is how the board lays them out. Ship is last: it's where a PR leaves the board. */
 export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
-  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, still on you: nobody asked, a draft, or CI running' },
+  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, still on you: nobody asked yet, or a draft' },
   { key: 'out', label: 'Out for review', rule: 'bug pass done, reviewers asked, CI not red: on others now' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
   { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay approved, nothing in the way' },
@@ -83,14 +83,13 @@ export interface HuntEvidence {
   labelled: boolean;
 }
 
-/** Done on your end: reviewers asked, not a draft, CI settled and not red, nothing for you to test. */
-const outForReview = (pr: StagePR, relay: Relay) => !pr.isDraft && pr.waitingOn.length > 0 && pr.ci !== 'pending' && !relay.needsHuman;
+/** Done on your end: reviewers asked, not a draft, nothing for you to test. Red CI was already caught as Blocked; running CI doesn't hold it back. */
+const outForReview = (pr: StagePR, relay: Relay) => !pr.isDraft && pr.waitingOn.length > 0 && !relay.needsHuman;
 
 /** Why a PR with reviewers asked is still on you, or '' when it isn't. */
 function stillOnYou(pr: StagePR, relay: Relay, passed: boolean): string {
   if (relay.needsHuman) return 'it is ready for you to test';
   if (pr.isDraft) return 'it is still a draft';
-  if (pr.ci === 'pending') return 'CI is still running';
   if (!passed) return 'there is no bug pass on this head';
   return '';
 }
