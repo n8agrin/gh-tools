@@ -49,7 +49,7 @@ header {
 .seg[hidden] { display: none; }
 .ghost { font-size: 12.5px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
 .ghost[aria-pressed="true"] { color: var(--strong); background: var(--sel); }
-/* The same four views on every page, the current one marked. */
+/* The same four views on every page, first in the header so they never move; the current one marked. */
 .views { display: flex; gap: 4px; }
 .views a[aria-current="page"] { color: var(--strong); background: var(--sel); }
 .right { margin-left: auto; display: flex; align-items: center; gap: 14px; font-size: 12.5px; color: var(--muted); }
