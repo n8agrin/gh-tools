@@ -4,6 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
+import { relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
@@ -67,7 +68,7 @@ function age(iso) {
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
 const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false };
 /** The newest relay run started from here on this PR, if any. */
-const relayRun = (p) => state.runs.find((r) => r.prUrl === p.url && r.action === 'relay');
+const relayRun = (p) => relayRunOf(state.runs, p.url);
 /** relay has run once its labels are on the PR, or a run started here finished before GitHub caught up. */
 const relayRan = (p) => stageOf(p).relayRan || relayRun(p)?.status === 'done';
 
@@ -110,7 +111,7 @@ function note(p) {
   const live = state.live[p.url];
   if (live) return { busy: true, text: `review ${live.done}/${live.total}${live.left > 5 ? ` · ~${mins(live.left)} left` : ''}` };
   if (state.reviewing.has(p.url)) return { busy: true, text: 'review starting' };
-  if (run) return { busy: true, text: `${run.label.replace(/\?$/, '').toLowerCase()} running` };
+  if (run) return { busy: true, text: run.action === 'relay' && relayStep(run) ? `${run.label} · ${relayStep(run)}` : `${run.label.replace(/\?$/, '').toLowerCase()} running` };
   const s = stageOf(p);
   const bits = [];
   if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'relay');
@@ -143,7 +144,7 @@ function card(p, stack) {
   const relay = !state.relay
     ? ''
     : rr?.status === 'running'
-      ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} running</span></button>`
+      ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} · ${esc(relayStep(rr) || 'running')}</span></button>`
       : `<button data-do="relay" class="relay" title="${esc(rr?.status === 'failed' ? `The last run failed:\n${rr.tail ?? ''}` : "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
   const open = selected
     ? `<div class="why">${esc(s.why)}</div>

@@ -25,3 +25,37 @@ test('auto relay waits for a run in flight, stops at the day cap, and keeps to i
   expect(relayPick([pr(1)], { perDay: 11 }, state({ startedToday: 10 }))?.number).toBe(1);
   expect(relayPick([pr(1, { repo: 'c/d' }), pr(2)], { repos: ['a/b'] }, state())?.number).toBe(2);
 });
+
+test("relay's progress lines say which stage it's on and how it ended", async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, at: '2026-12-03T10:00:00Z', pr: 7, ...o });
+  const plan = line({ kind: 'plan', stages: ['loop', 'security', 'e2e', 'describe', 'status'] });
+  expect(summarizeProgress('')).toBeNull();
+  const going = [plan, line({ kind: 'start', stage: 'loop' }), line({ kind: 'end', stage: 'loop' }), line({ kind: 'start', stage: 'security' })].join('\n');
+  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], current: 'security' });
+  // A half-written last line, a kind it doesn't know and a newer version are skipped.
+  expect(summarizeProgress(`${going}\n${line({ kind: 'later' })}\n${JSON.stringify({ v: 2, kind: 'done' })}\n{"v":1,"ki`)?.current).toBe('security');
+  const failed = [going, line({ kind: 'end', stage: 'security', error: 'boom' }), line({ kind: 'fail', error: 'security: boom' })].join('\n');
+  expect(summarizeProgress(failed)).toMatchObject({ finished: ['loop'], failedStage: 'security', end: 'fail', error: 'security: boom' });
+  // A stage that fails and runs again is no longer failed.
+  expect(summarizeProgress(`${going}\n${line({ kind: 'end', stage: 'security', error: 'x' })}\n${line({ kind: 'start', stage: 'security' })}`)).not.toHaveProperty('failedStage');
+  expect(summarizeProgress(`${going}\n${line({ kind: 'end', stage: 'security' })}\n${line({ kind: 'stop', why: 'e2e found a problem' })}`)).toMatchObject({ finished: ['loop', 'security'], end: 'stop', why: 'e2e found a problem' });
+});
+
+test('relay runs get their progress file through $RELAY_PROGRESS', async () => {
+  const { rmSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startRelay, relayProgress } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo \'{"v":1,"kind":"plan","stages":["loop"]}\' >> "$RELAY_PROGRESS"'] } }));
+  const pr = { url: 'https://github.com/a/progress/pull/1', repo: 'a/progress', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  try {
+    await startRelay(pr);
+    for (let i = 0; i < 50 && run().status === 'running'; i++) await Bun.sleep(20);
+  } finally {
+    rmSync(file);
+  }
+  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [] });
+});

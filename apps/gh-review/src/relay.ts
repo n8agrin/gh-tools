@@ -13,7 +13,65 @@ export const RELAY_RUN = ['relay', 'run', '--repo', '{repo}', '{number}'];
 export async function startRelay(pr: ReviewPR, auto = false): Promise<Run> {
   const { relay } = await loadConfig();
   if (!relay) throw new Error('relay is off. Add "relay": {} to your config to run it from the board.');
-  return startAction({ key: 'relay', label: auto ? 'relay (auto)' : 'relay', command: relay.command?.length ? relay.command : RELAY_RUN }, pr);
+  const command = relay.command?.length ? relay.command : RELAY_RUN;
+  // relay appends each stage's start and end here, so the board and the PR page can show where it is.
+  return startAction({ key: 'relay', label: auto ? 'relay (auto)' : 'relay', command }, pr, (log) => ({ RELAY_PROGRESS: progressFile(log) }));
+}
+
+export const progressFile = (log: string) => `${log}.progress.jsonl`;
+
+/** Where a relay run is, from its progress file (relay's pr.ProgressEvent lines). */
+export interface RelayProgress {
+  /** The stages a full run goes through, in order. */
+  stages: string[];
+  /** Stages that ended without an error. */
+  finished: string[];
+  /** The stage going now, if any. */
+  current?: string;
+  /** A stage that ended with an error. */
+  failedStage?: string;
+  /** How the run ended: done (status ran), stop (a person must act, or the step cap), fail. */
+  end?: 'done' | 'stop' | 'fail';
+  why?: string;
+  error?: string;
+}
+
+/** Reads relay's progress lines. Unknown kinds, bad lines and newer versions are skipped, as relay's contract asks. */
+export function summarizeProgress(text: string): RelayProgress | null {
+  let p: RelayProgress | null = null;
+  for (const line of text.split('\n')) {
+    let e: any;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (e?.v !== 1) continue;
+    if (e.kind === 'plan' && Array.isArray(e.stages)) p = { stages: e.stages.map(String), finished: [] };
+    if (!p) continue;
+    if (e.kind === 'start') {
+      p.current = String(e.stage);
+      // A stage that runs again starts clean.
+      if (p.failedStage === p.current) delete p.failedStage, delete p.error;
+    }
+    else if (e.kind === 'end') {
+      delete p.current;
+      if (e.error) (p.failedStage = String(e.stage)), (p.error = String(e.error));
+      else if (!p.finished.includes(e.stage)) p.finished.push(String(e.stage));
+    } else if (e.kind === 'done' || e.kind === 'stop' || e.kind === 'fail') {
+      delete p.current;
+      p.end = e.kind;
+      if (e.why) p.why = String(e.why);
+      if (e.error) p.error = String(e.error);
+    }
+  }
+  return p;
+}
+
+/** The progress of a relay run, or null when relay wrote none (an older relay, or it hasn't started). */
+export async function relayProgress(run: Run): Promise<RelayProgress | null> {
+  const f = Bun.file(progressFile(run.log));
+  return (await f.exists()) ? summarizeProgress(await f.text()) : null;
 }
 
 /** relay on your new PRs without a click. `{}` turns it on. */

@@ -79,6 +79,8 @@ With `relay` in your config, the selected card offers [relay](https://github.com
 "relay": { "command": ["~/src/relay/relay", "run", "--repo", "{repo}", "{number}"] }
 ```
 
+While it runs, the card says which stage it's on (`relay · E2E 3/5`), and the PR page shows a bar with every stage, done, going or to come, and how the run ended. relay writes that to the file in `$RELAY_PROGRESS` (relay's `relay run --progress`); an older relay without it just shows running.
+
 `relay.auto` starts it without the click: `"auto": {"repos": ["owner/repo"]}` (`{}` for every repo). Every `everyMinutes` (default 5) the server looks at your open PRs, drafts included, and starts relay on the oldest one opened since you turned auto on that has no relay label and was never run from here. One run at a time, counting runs you started, and at most `perDay` (default 10) a day. A run that failed isn't retried; the button is still there. PRs you had open before turning it on keep the button. The card says "relay (auto)" while one of these runs.
 
 ## Today

@@ -2,7 +2,7 @@
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, startAction } from './actions';
-import { relayAutoLimits, relayPick, relayRuns, startRelay } from './relay';
+import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
@@ -176,7 +176,8 @@ const server = Bun.serve({
         return json({ rows, gate: GATE, findings: findingStats() });
       }
       if (pathname === '/api/ratings') return json(findingRatings(new URL(req.url).searchParams.get('url') ?? ''));
-      if (pathname === '/api/runs') return json(listRuns());
+      // Progress only for each PR's relay run, which is the one the pages show; there's one row per PR and action.
+      if (pathname === '/api/runs') return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r) } : r))));
       if (pathname === '/api/live') return json(liveReviews());
       if (pathname === '/api/pr') {
         const pr = await fetchPR(new URL(req.url).searchParams.get('url') ?? '');

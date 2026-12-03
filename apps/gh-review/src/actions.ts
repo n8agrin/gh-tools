@@ -38,7 +38,8 @@ export function fill(template: string, pr: Pick<ReviewPR, 'url' | 'repo' | 'numb
 
 export { listRuns };
 
-export async function startAction(action: Action, pr: ReviewPR): Promise<Run> {
+/** Starts an action on a PR. `extraEnv` adds variables, given the log's path, like relay's progress file. */
+export async function startAction(action: Action, pr: ReviewPR, extraEnv: (log: string) => Record<string, string> = () => ({})): Promise<Run> {
   const existing = listRuns().find((r) => r.prUrl === pr.url && r.action === action.key);
   if (existing?.status === 'running') return existing;
   const dir = join(HOME, 'runs');
@@ -47,7 +48,7 @@ export async function startAction(action: Action, pr: ReviewPR): Promise<Run> {
   const run: Run = { action: action.key, label: action.label, prUrl: pr.url, status: 'running', startedAt: new Date().toISOString(), log };
 
   // CLAUDECODE is left out so a command that runs claude doesn't think it's nested in a session.
-  const env = { ...process.env, CLAUDECODE: undefined };
+  const env = { ...process.env, CLAUDECODE: undefined, ...extraEnv(log) };
   // A shell runs the command and writes its exit code to a file, in its own process group, so the run
   // outlives the server (bun --watch restarts it on any checkout; Ctrl-C or a service stop ends it) and a
   // later server can still tell whether it's going and how it ended. The group id is the shell's pid.
