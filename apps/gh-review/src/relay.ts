@@ -4,7 +4,7 @@
 // It runs like a config action, so the board shows it the same way.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { listRuns, startAction, type Run } from './actions';
-import { loadConfig } from './config';
+import { expand, loadConfig } from './config';
 import type { MyPR, ReviewPR } from './github';
 import { relayOf } from './stage';
 
@@ -41,7 +41,7 @@ const onlyProbe = new Map<string, Promise<boolean>>();
 function knowsOnly(command: string[]): Promise<boolean> {
   const at = command.indexOf('run');
   if (at < 0) return Promise.resolve(true);
-  const help = [...command.slice(0, at + 1), '-h'];
+  const help = [...command.slice(0, at + 1).map(expand), '-h'];
   const key = help.join('\0');
   let known = onlyProbe.get(key);
   if (!known) {

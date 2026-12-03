@@ -89,6 +89,21 @@ test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async ()
     await startRelay(pr);
     await settle();
     expect(run().tail).toBe('only=[]');
+    // The check runs a ~ path the way the run itself does.
+    const { mkdtempSync, chmodSync } = await import('node:fs');
+    const { homedir } = await import('node:os');
+    const { basename } = await import('node:path');
+    const dir = mkdtempSync(join(homedir(), '.gh-review-test-'));
+    try {
+      writeFileSync(join(dir, 'relay'), '#!/bin/sh\ncase "$2" in -h) echo "  -only string";; *) echo "only=[$RELAY_ONLY]";; esac\n');
+      chmodSync(join(dir, 'relay'), 0o755);
+      writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: [`~/${basename(dir)}/relay`, 'run'] } }));
+      await startRelay(pr, false, 'e2e');
+      await settle();
+      expect(run().tail).toBe('only=[e2e]');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
     // A relay built before --only would run everything, so one stage is refused instead.
     writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo usage', 'run'] } }));
     await expect(startRelay(pr, false, 'e2e')).rejects.toThrow('predates --only');
