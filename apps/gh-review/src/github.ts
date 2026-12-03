@@ -251,6 +251,28 @@ export async function fetchMine(): Promise<MyQueue> {
   return { viewer, fetchedAt: new Date().toISOString(), prs };
 }
 
+/** One of your PRs that merged. */
+export interface Merged {
+  url: string;
+  title: string;
+  mergedAt: string;
+}
+
+const MERGED = `
+query($q: String!) {
+  search(type: ISSUE, query: $q, first: 100) {
+    nodes { ... on PullRequest { url title mergedAt } }
+  }
+}`;
+
+/** Your PRs merged in the last two days. The board counts the ones from its own local day, so the server needn't know your time zone. */
+export async function fetchMerged(now = new Date()): Promise<Merged[]> {
+  if (process.env.GH_REVIEW_MINE_FIXTURE) return [];
+  const since = new Date(now.getTime() - 2 * 86_400_000).toISOString().slice(0, 10);
+  const out = JSON.parse(await gh(['api', 'graphql', '-f', `query=${MERGED}`, '-f', `q=is:pr is:merged author:@me merged:>=${since}`]));
+  return out.data.search.nodes.filter((n: any) => n?.url && n.mergedAt);
+}
+
 /** Your GitHub login. */
 export async function fetchViewer(): Promise<string> {
   return (await gh(['api', 'user', '--jq', '.login'])).trim();
