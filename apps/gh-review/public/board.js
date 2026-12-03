@@ -4,6 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
+import { mergedSearch, mergedToday } from './merged.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
 const STAGES = [
@@ -19,6 +20,8 @@ const SHOW = 8;
 const state = {
   prs: [],
   stages: {},
+  merged: null,
+  mergedError: null,
   aside: {},
   actions: [],
   runs: [],
@@ -160,6 +163,15 @@ function ladder(s, rows, stacks) {
   return `<div class="ladder"><span>Stack of ${s.size}</span><span class="pips">${pips}</span><span class="n">${rows.length} here</span></div>`;
 }
 
+/** The row above each column's header. Only Ship's has anything: what already left the board today. Every column gets one so the headers line up. */
+function over(key) {
+  if (key !== 'ship') return '<div class="over"></div>';
+  // Never a confident 0 when the search failed or hasn't answered yet.
+  const today = state.merged && mergedToday(state.merged);
+  const title = state.mergedError ? `Couldn't check GitHub: ${state.mergedError}` : !today ? 'Checking GitHub…' : today.map((m) => m.title).join('\n') || 'Nothing merged yet today';
+  return `<div class="over"><button class="merged" data-merged title="${esc(title)}"><b>${today && !state.mergedError ? today.length : '–'}</b> merged today</button></div>`;
+}
+
 function renderBoard(v) {
   const main = $('#board');
   if (state.error && !state.prs.length) {
@@ -184,7 +196,7 @@ function renderBoard(v) {
       }
       const hidden = c.cards.length - Math.min(c.cards.length, c.shown);
       const more = hidden ? `<button class="more" data-more="${c.key}"><kbd>→</kbd>${hidden} more</button>` : state.expanded.has(c.key) && c.cards.length > SHOW ? `<button class="more" data-more="${c.key}"><kbd>←</kbd>fewer</button>` : '';
-      return `<div class="col s-${c.key}" data-col="${c.key}"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
+      return `<div class="col s-${c.key}" data-col="${c.key}">${over(c.key)}<div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
     })
     .join('')}</div>`;
   main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -248,14 +260,14 @@ function render() {
 
 const say = (msg) => ((state.status = msg), render());
 
-const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], relay: !!res.relay, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
+const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, merged: res.merged ?? state.merged, mergedError: res.mergedError ?? null, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], relay: !!res.relay, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
 
 async function load() {
   state.loading = true;
   render();
   try {
     if (!state.prs.length) apply(await fetch('/api/mine?cached=1').then((r) => r.json())), render();
-    const res = await fetch('/api/mine').then((r) => r.json());
+    const res = await fetch('/api/mine?merged=1').then((r) => r.json());
     if (res.prs) apply(res);
     else state.error = res.error;
   } catch (e) {
@@ -430,6 +442,7 @@ $('#board').addEventListener('click', (e) => {
     state.expanded.has(key) ? state.expanded.delete(key) : state.expanded.add(key);
     return render();
   }
+  if (e.target.closest('[data-merged]')) return openLink(mergedSearch());
   const c = e.target.closest('.card');
   if (!c) return;
   const p = state.prs.find((x) => x.url === c.dataset.url);

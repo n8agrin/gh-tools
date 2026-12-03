@@ -6,7 +6,7 @@ import { relayAutoLimits, relayPick, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
-import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type MyPR } from './github';
+import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
 import { CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
 import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
 import { autoLimits, autoPick, headKey, startedOn } from './auto';
@@ -82,6 +82,18 @@ async function freshMentions() {
   }
 }
 
+// Your merged PRs for the board's count: the last good answer (null until there is one), and why the latest fetch failed.
+let merged: Merged[] | null = null;
+let mergedError: string | null = null;
+async function freshMerged() {
+  try {
+    merged = await fetchMerged();
+    mergedError = null;
+  } catch (e) {
+    mergedError = (e as Error).message;
+  }
+}
+
 /** Your own open PRs, the same way. */
 async function freshMine() {
   try {
@@ -114,12 +126,13 @@ const server = Bun.serve({
       }
       if (pathname === '/api/mine') {
         // Your own PRs, on their own page with their own cache and set-aside list. The board reads the same answer, plus a stage per PR.
-        const extra = async (prs: MyPR[]) => ({ aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...(await pageConfig()) });
+        const extra = async (prs: MyPR[]) => ({ merged, mergedError, aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...(await pageConfig()) });
         if (new URL(req.url).searchParams.has('cached')) {
           const cached = cachedMine() ?? { prs: [], viewer: '', fetchedAt: null };
           return json({ ...cached, ...(await extra(cached.prs)) });
         }
-        const q = await freshMine();
+        // Only the board shows the merged count, so only it pays for the search.
+        const [q] = await Promise.all([freshMine(), new URL(req.url).searchParams.has('merged') ? freshMerged() : null]);
         return json({ ...q, ...(await extra(q.prs)) });
       }
       if (pathname === '/api/today') {
