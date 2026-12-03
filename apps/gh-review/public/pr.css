@@ -702,6 +702,7 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 #relaybar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
 #relaybar[hidden] { display: none; }
 #relaybar .rl-when, #relaybar .rl-note { color: var(--muted); }
+#relaybar .rl-err { color: var(--red); }
 #relaybar .rl-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
 #relaybar .rl-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 #relaybar .rl-sep { color: var(--muted); }

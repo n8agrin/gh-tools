@@ -31,7 +31,7 @@ export function relayBar(run) {
   // An older relay writes no progress: say it's running and leave the stages out.
   if (!p) return `${head}${going ? '' : `<span class="rl-note">${esc(run.tail ?? '')}</span>`}`;
   // A relay that reports each stage's outcome also has `relay run --only`; an older one would run everything.
-  const rerun = !going && Object.keys(p.outcomes ?? {}).length > 0;
+  const rerun = !going && p.stages.length > 0;
   const pills = p.stages
     .map((s) => {
       const outcome = p.outcomes?.[s];

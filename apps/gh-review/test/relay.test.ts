@@ -73,7 +73,7 @@ test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async ()
   const { startRelay } = await import('../src/relay');
   const { listRuns } = await import('../src/actions');
   const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
-  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo "only=[$RELAY_ONLY]"'] } }));
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'case "$1" in -h) echo "  -only string";; *) echo "only=[$RELAY_ONLY]";; esac', 'run'] } }));
   const pr = { url: 'https://github.com/a/only/pull/1', repo: 'a/only', number: 1, title: 't', author: 'me' } as any;
   const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
   const settle = async () => {
@@ -89,6 +89,9 @@ test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async ()
     await startRelay(pr);
     await settle();
     expect(run().tail).toBe('only=[]');
+    // A relay built before --only would run everything, so one stage is refused instead.
+    writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo usage', 'run'] } }));
+    await expect(startRelay(pr, false, 'e2e')).rejects.toThrow('predates --only');
   } finally {
     rmSync(file);
     if (was === undefined) delete process.env.RELAY_ONLY;

@@ -28,7 +28,11 @@ bar.addEventListener('click', async (e) => {
   const res = await fetch('/api/relay', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, stage: b.dataset.rerun }) })
     .then((r) => r.json())
     .catch((err) => ({ error: err.message }));
-  if (res.error) (b.disabled = false), (b.title = res.error);
-  poll();
+  if (!res.error) return poll();
+  // Say why on the bar itself; it stays until the next poll redraws the bar.
+  b.disabled = false;
+  bar.querySelector('.rl-err')?.remove();
+  bar.insertAdjacentHTML('beforeend', '<span class="rl-err"></span>');
+  bar.querySelector('.rl-err').textContent = res.error;
 });
 poll();
