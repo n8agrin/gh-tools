@@ -2,19 +2,16 @@
    decides the stage; the button on a card is how it moves. Colors and type come from queue.css. */
 /* queue.css orders main after the panel; there is no panel here, so main goes back above the footer. */
 .board main { order: 0; flex: 1; min-height: 0; padding: 14px 20px 0; overflow: auto; scrollbar-width: thin; }
-/* One equal column per stage, however many stages there are, filling the width. */
-.cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 1fr); gap: 12px; min-height: 100%; }
-.col { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-bottom: 16px; }
-.over { height: 20px; display: flex; justify-content: flex-end; align-items: flex-end; margin-bottom: -2px; }
-.over .merged { padding: 0 2px; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--muted); cursor: pointer; }
-.over .merged b { color: var(--green); font-weight: 600; margin-right: 3px; }
-.over .merged:hover { color: var(--text); }
+/* One equal column per stage, however many stages there are, filling the width. Done folds to a strip. */
+.cols { display: flex; gap: 12px; min-height: 100%; }
+.col { flex: 1 1 0; min-width: 190px; display: flex; flex-direction: column; gap: 8px; padding-bottom: 16px; }
+.col.s-done.folded { flex: 0 0 auto; min-width: 0; }
 .colh { display: flex; flex-direction: column; gap: 3px; padding: 0 2px 8px; border-bottom: 2px solid currentColor; }
 .colh .t { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; }
 .colh .t i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .colh .t .n { margin-left: auto; font-weight: 500; color: var(--muted); }
 .colh .d { font-size: 11.5px; line-height: 1.35; color: var(--muted); text-wrap: pretty; }
-.s-ship { color: var(--green); } .s-blocked { color: var(--red); } .s-hunt { color: var(--muted); } .s-wait, .s-waiting { color: var(--faint); } .s-out { color: var(--calm); }
+.s-ship { color: var(--green); } .s-blocked { color: var(--red); } .s-hunt { color: var(--muted); } .s-wait, .s-waiting { color: var(--faint); } .s-out { color: var(--calm); } .s-done { color: var(--muted); }
 
 .card { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; scroll-margin: 60px 0 40px; }
 .card:hover { background: var(--hover); }
@@ -63,3 +60,12 @@ header .needs i { width: 7px; height: 7px; border-radius: 50%; background: curre
 @media (max-width: 900px) {
   header .needs { display: none; }
 }
+
+/* Done: today's merged PRs. The header folds and unfolds it; folded, it's a narrow strip with the count. */
+.colh.fold .t, .colh.fold .d { display: flex; }
+.colh.fold { cursor: pointer; background: none; border-width: 0 0 2px; font: inherit; color: inherit; text-align: left; }
+.col.s-done.folded .colh { writing-mode: vertical-rl; padding: 2px 0 8px; border-bottom: 0; border-left: 2px solid currentColor; }
+.col.s-done.folded .colh .t { gap: 6px; }
+.col.s-done.folded .colh .t .n { margin: 0; }
+.card.done-card { opacity: .8; }
+.card.done-card:hover { opacity: 1; }
