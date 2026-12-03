@@ -38,6 +38,7 @@ function loadFiled() {
 
 // Your line comments wait here, per PR, until you submit them as one review.
 const COMMENTS_KEY = `comments:${url}`;
+const SUMMARY_KEY = `summary:${url}`;
 const loadComments = () => {
   try {
     return JSON.parse(localStorage.getItem(COMMENTS_KEY) ?? '[]');
@@ -48,7 +49,7 @@ const loadComments = () => {
 
 const state = {
   pr: null, error: null, reviews: [], optional: [], extras: new Set(), shown: null, diffIds: {}, starting: false, queue: null,
-  help: false, override: null, runOpen: false, cur: 'brief', reviewed: loadReviewed(), diff: null, diffError: null, showRoutine: false, descOpen: false, split: !!localStorage.getItem('diffSplit'), comments: loadComments(), draft: null, verdict: 'COMMENT', summary: '', back: 'brief', submitError: null, submitting: false, gh: null, drawer: !!localStorage.getItem('runDrawer'), files: {}, mdRendered: localStorage.getItem('mdRendered') !== '', mineList: null, bh: {}, fu: null, filed: loadFiled(), ratings: {},
+  help: false, override: null, runOpen: false, cur: 'brief', reviewed: loadReviewed(), diff: null, diffError: null, showRoutine: false, descOpen: false, split: !!localStorage.getItem('diffSplit'), comments: loadComments(), draft: null, verdict: 'COMMENT', summary: localStorage.getItem(SUMMARY_KEY) ?? '', back: 'brief', submitError: null, submitting: false, gh: null, drawer: !!localStorage.getItem('runDrawer'), files: {}, mdRendered: localStorage.getItem('mdRendered') !== '', mineList: null, bh: {}, fu: null, filed: loadFiled(), ratings: {},
 };
 
 // The Narration check, read aloud. With follow along on, the whole-PR narration opens each file as it reaches it.
@@ -833,6 +834,9 @@ function feedbackItems(m) {
     .sort((a, b) => FB_ORDER[a.kind] - FB_ORDER[b.kind] || (a.kind === 'finding' ? (RANK[b.color] ?? 0) - (RANK[a.color] ?? 0) : 0));
 }
 const inReview = (x) => state.comments.find((c) => c.path === x.file && c.from === noteKey(x));
+// A note on a file the diff doesn't touch can't sit on a line, so it goes in the review's summary instead.
+const inSummary = (x) => !!x.note && state.summary.includes(x.note);
+const inEither = (x) => inReview(x) || inSummary(x);
 
 // The changed line nearest the note's own, since a review comment has to sit on a line in the diff.
 function diffLine(path, want) {
@@ -844,7 +848,13 @@ function diffLine(path, want) {
 function addNote(x) {
   const want = Number(String(x.lines ?? '').split('-')[0]) || 1;
   const l = diffLine(x.file, want);
-  if (!l) return status(state.diff ? `${shortName(x.file)} has no lines in the diff to comment on` : 'The diff is still loading');
+  if (!l && !state.diff) return status('The diff is still loading');
+  if (!l) {
+    if (!inSummary(x)) setSummary([state.summary.trim(), `${noteText(x, x.file)}\n\n${whereMd(x)}`].filter(Boolean).join('\n\n'));
+    if (rateSource(x) && !state.ratings[noteKey(x)]) rate(x, 'useful');
+    status(`${shortName(x.file)} isn't in the diff, so this went in your review's summary`);
+    return render();
+  }
   state.comments.push({ id: Date.now(), path: x.file, side: 'RIGHT', line: l[2], code: l[3], text: noteText(x, x.file), sha: state.pr.headSha, from: noteKey(x) });
   saveComments();
   if (rateSource(x) && !state.ratings[noteKey(x)]) rate(x, 'useful');
@@ -883,7 +893,7 @@ function feedbackSection(m, steps) {
   const items = feedbackItems(m);
   const pending = !h && pendingBody(steps.check);
   if (!items.length && !h && !pending) return '';
-  const added = items.filter(inReview).length;
+  const added = items.filter(inEither).length;
   const issues = sameIssue(items);
   const kinds = Object.keys(FB_ORDER).filter((k) => items.some((x) => x.kind === k));
   if (state.fbKind && !kinds.includes(state.fbKind)) state.fbKind = null;
@@ -891,9 +901,12 @@ function feedbackSection(m, steps) {
   const row = (x) => {
     const i = items.indexOf(x);
     const done = inReview(x);
-    if (done && hide) return '';
+    const summed = !done && inSummary(x);
+    if ((done || summed) && hide) return '';
     const btn = done
       ? `<button class="link nadd" type="button" data-jump="${done.id}" title="Open it in your pending review">In your review ✓</button>`
+      : summed
+      ? `<button class="link nadd" type="button" data-open-submit title="It's in your review's summary, since its file isn't in the diff">In your summary ✓</button>`
       : `<button class="btn" type="button" data-fb="${i}" title="Adds it to your pending review on its line, marked as an AI finding you triaged">Add to review</button>`;
     const g = issues.get(x);
     let chip = '';
@@ -903,9 +916,9 @@ function feedbackSection(m, steps) {
     } else if (g) chip = `<span class="fsame" title="${esc(g.bug.note)}">Same issue as the bug</span>`;
     // Where the comment will land, when the note's own line isn't in the diff.
     const l = state.diff && diffLine(x.file, lineOf(x));
-    const place = !done && l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}, the nearest changed line</span>` : '';
+    const place = done || summed ? '' : l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}, the nearest changed line</span>` : state.diff && !l ? '<span class="fplace">Not in the diff, so it goes in the summary</span>' : '';
     const tone = x.kind === 'finding' && x.color === 'red' ? ' red' : '';
-    return `<div class="fb${done ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${x.scenario ? `<p class="why">${t(x.scenario)}</p>` : ''}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
+    return `<div class="fb${done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${x.scenario ? `<p class="why">${t(x.scenario)}</p>` : ''}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
   };
   const groups = kinds
     .filter((k) => !state.fbKind || state.fbKind === k)
@@ -928,7 +941,7 @@ function feedbackSection(m, steps) {
   if (h?.dropped?.length) extra.push(`<details><summary>Dropped by the skeptic (${h.dropped.length})</summary><ul>${h.dropped.map((x) => `<li>${t(x.note)} <span class="faint">${esc(shortName(x.file))}:${esc(String(x.lines).split('-')[0])} · ${t(x.reason)}</span></li>`).join('')}</ul></details>`);
   if (h?.verify_error) extra.push(`<p class="faint">The skeptic didn't run: ${esc(h.verify_error)}</p>`);
   // Adds every note about the biggest issue that isn't in the review yet, in one click.
-  const big = [...new Set(issues.values())].map((g) => ({ ...g, left: g.notes.filter((x) => !inReview(x) && (!state.diff || diffLine(x.file, lineOf(x)))) })).filter((g) => g.left.length > 1).sort((a, b) => b.left.length - a.left.length)[0];
+  const big = [...new Set(issues.values())].map((g) => ({ ...g, left: g.notes.filter((x) => !inEither(x) && (!state.diff || diffLine(x.file, lineOf(x)))) })).filter((g) => g.left.length > 1).sort((a, b) => b.left.length - a.left.length)[0];
   const n = state.comments.length;
   const foot = items.length
     ? `<div class="fbfoot"><span><b>${plural(n, 'comment')} in your review</b> <span class="faint">· each opens with ${esc(aiHead().replace(/\*\*/g, ''))}, and you can edit it before you submit</span></span><span class="fbacts">${big ? `<button class="btn" type="button" data-fb-all="${items.indexOf(big.bug)}">Add all ${big.left.length} about ${esc(big.name)}</button>` : ''}<button class="btn ${n ? 'primary' : ''}" type="button" data-open-submit>Submit review<kbd>⇧S</kbd></button></span></div>`
@@ -1275,6 +1288,13 @@ function conversation() {
 
 // ——— Your line comments ———
 
+function setSummary(text) {
+  state.summary = text;
+  text ? localStorage.setItem(SUMMARY_KEY, text) : localStorage.removeItem(SUMMARY_KEY);
+}
+// Where a summary note points, as a GitHub link at the PR's head.
+const whereMd = (x) => `[\`${shortName(x.file)}${x.lines ? `:${x.lines}` : ''}\`](https://github.com/${owner}/${name}/blob/${state.pr.headSha}/${x.file}${x.lines ? `#L${String(x.lines).replace('-', '-L')}` : ''})`;
+
 function saveComments() {
   localStorage.setItem(COMMENTS_KEY, JSON.stringify(state.comments));
 }
@@ -1387,7 +1407,7 @@ function decideFromBrief(kind, i) {
     return state.pr.files.some((f) => f.path === path) ? open(path) : markCurrent();
   }
   state.verdict = kind === 'approve' ? 'APPROVE' : 'COMMENT';
-  if (kind === 'ask' && d) state.summary = [state.summary.trim(), `${d.question}${d.stake ? `\n\n${d.stake}` : ''}`].filter(Boolean).join('\n\n');
+  if (kind === 'ask' && d) setSummary([state.summary.trim(), `${d.question}${d.stake ? `\n\n${d.stake}` : ''}`].filter(Boolean).join('\n\n'));
   openSubmit();
 }
 
@@ -1435,7 +1455,7 @@ async function submitReview() {
   const word = VERDICTS.find(([k]) => k === state.verdict)[1];
   status(`Posted your review to GitHub · ${word} · ${plural(comments.length, 'line comment')}`);
   state.comments = [];
-  state.summary = '';
+  setSummary('');
   saveComments();
   open(state.back === 'submit' ? 'brief' : state.back);
 }
@@ -2089,7 +2109,7 @@ $('#page').addEventListener('click', (e) => {
   if (id === 'f-gh' || id === 'd-gh') return openGitHub();
   if (id === 'f-split') return toggleSplit();
   if (id === 'f-md') return toggleMd();
-  if (id === 'd-submit') return openSubmit();
+  if (id === 'd-submit' || e.target.closest('[data-open-submit]')) return openSubmit();
   if (id === 'draft-save') return saveDraft();
   if (id === 'draft-cancel') return (state.draft = null), render();
   if (id === 'draft-ask') {
@@ -2131,7 +2151,7 @@ $('#page').addEventListener('click', (e) => {
   if (fa) {
     const items = feedbackItems(model());
     const g = sameIssue(items).get(items[Number(fa.dataset.fbAll)]);
-    return g?.notes.filter((x) => !inReview(x) && diffLine(x.file, lineOf(x))).forEach((x) => addNote(x));
+    return g?.notes.filter((x) => !inEither(x) && diffLine(x.file, lineOf(x))).forEach((x) => addNote(x));
   }
   const nj = e.target.closest('.nadd[data-jump]');
   if (nj) return jumpToComment(Number(nj.dataset.jump));
@@ -2198,7 +2218,7 @@ $('#page').addEventListener('mouseover', (e) => {
 
 $('#page').addEventListener('input', (e) => {
   if (e.target.id === 'draft' && state.draft) state.draft.text = e.target.value;
-  if (e.target.id === 'summary') state.summary = e.target.value;
+  if (e.target.id === 'summary') setSummary(e.target.value);
   if (e.target.id === 'fu-title' && state.fu) state.fu.title = e.target.value;
   if (e.target.id === 'fu-body' && state.fu) state.fu.body = e.target.value;
 });
