@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { Action } from './actions';
 import type { Auto } from './auto';
+import type { RelayAuto } from './relay';
 import { HOME } from './db';
 import type { RedPath } from './signal';
 
@@ -72,6 +73,8 @@ export interface Relay {
   /** The command, with {url}, {repo} and {number} filled in, like ["~/src/relay/relay", "run", "--repo", "{repo}", "{number}"].
    * Defaults to `relay run` from your PATH. */
   command?: string[];
+  /** Start relay by itself on each PR of yours opened after this is turned on, once per PR, like {"repos": ["owner/repo"]}. Off without it. */
+  auto?: RelayAuto;
 }
 
 export interface Config {

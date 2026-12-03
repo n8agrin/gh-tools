@@ -2,7 +2,7 @@
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
 import { listRuns, loadActions, startAction } from './actions';
-import { startRelay } from './relay';
+import { relayAutoLimits, relayPick, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
@@ -422,6 +422,31 @@ async function autoReview() {
   while (true) {
     await autoReview().catch((e) => console.error(`auto review: ${(e as Error).message}`));
     await Bun.sleep(autoLimits((await loadConfig().catch(() => null))?.auto ?? {}).everyMinutes * 60_000);
+  }
+})();
+
+/** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It starts one at a time. */
+async function autoRelay() {
+  const { relay } = await loadConfig();
+  if (!relay?.auto) return setMeta('relayAutoSince', null);
+  // Turning auto on doesn't run relay on every PR you already have open, only on the ones you open from now.
+  const since = getMeta('relayAutoSince') ?? (setMeta('relayAutoSince', new Date().toISOString()), getMeta('relayAutoSince')!);
+  const q = await freshMine();
+  // A stale list could name PRs that have since merged, so a failed fetch waits for the next look.
+  if ('error' in q) return;
+  const day = new Date().toLocaleDateString('en-CA');
+  const n = startedOn(day, getMeta('relayAutoStarted'));
+  const pr = relayPick(q.prs, relay.auto, { since, startedToday: n, ...relayRuns() });
+  if (!pr) return;
+  await startRelay(pr, true);
+  setMeta('relayAutoStarted', JSON.stringify({ day, n: n + 1 }));
+  console.log(`auto relay ${n + 1} of ${relayAutoLimits(relay.auto).perDay} today: ${pr.repo}#${pr.number}`);
+}
+
+(async () => {
+  while (true) {
+    await autoRelay().catch((e) => console.error(`auto relay: ${(e as Error).message}`));
+    await Bun.sleep(relayAutoLimits((await loadConfig().catch(() => null))?.relay?.auto ?? {}).everyMinutes * 60_000);
   }
 })();
 

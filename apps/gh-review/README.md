@@ -79,6 +79,8 @@ With `relay` in your config, the selected card offers [relay](https://github.com
 "relay": { "command": ["~/src/relay/relay", "run", "--repo", "{repo}", "{number}"] }
 ```
 
+`relay.auto` starts it without the click: `"auto": {"repos": ["owner/repo"]}` (`{}` for every repo). Every `everyMinutes` (default 5) the server looks at your open PRs, drafts included, and starts relay on the oldest one opened since you turned auto on that has no relay label and was never run from here. One run at a time, counting runs you started, and at most `perDay` (default 10) a day. A run that failed isn't retried; the button is still there. PRs you had open before turning it on keep the button. The card says "relay (auto)" while one of these runs.
+
 ## Today
 
 Today (`/`, the home page) is one list of everything where you hold the ball. Review requests come first, oldest first, each with what its brief left for you; then your own PRs that can move (ship, blocked), closest to landing first. Each row has one main button on `Enter`: open the brief, approve (only when the brief cleared it on the current commit, and after a confirm), or open the PR on GitHub to merge or unblock. `x` sets a row aside until the PR changes, the same set-aside as the review queue and My PRs. Your PRs waiting on others and ones with no bug pass yet are counts at the bottom, not rows.
