@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, listRuns, saveRun } from './db';
 import type { ReviewPR } from './github';
-import { loadConfig, ROOT } from './config';
+import { expand, loadConfig, ROOT } from './config';
 
 export interface Action {
   key: string;
@@ -43,7 +43,9 @@ export async function startAction(action: Action, pr: ReviewPR): Promise<Run> {
   const run: Run = { action: action.key, label: action.label, prUrl: pr.url, status: 'running', startedAt: new Date().toISOString(), log };
   saveRun(run);
 
-  const proc = Bun.spawn(action.command.map((part) => fill(part, pr)), { cwd: ROOT, stdout: Bun.file(log), stderr: Bun.file(`${log}.err`), stdin: 'ignore' });
+  // CLAUDECODE is left out so a command that runs claude doesn't think it's nested in a session.
+  const env = { ...process.env, CLAUDECODE: undefined };
+  const proc = Bun.spawn(action.command.map((part) => expand(fill(part, pr))), { cwd: ROOT, env, stdout: Bun.file(log), stderr: Bun.file(`${log}.err`), stdin: 'ignore' });
   proc.exited.then(async (code) => {
     const out = (await Bun.file(log).text()) + (await Bun.file(`${log}.err`).text());
     run.status = code === 0 ? 'done' : 'failed';

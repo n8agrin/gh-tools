@@ -73,6 +73,11 @@ test("relay's labels: risk on the card, its blockers, its clean review as a pass
   expect(stageOf(relay('approved'), clean)).toMatchObject({ key: 'ship', next: 'merge' });
   // The label's old name still counts.
   expect(stageOf(relay('merge-ready'), clean).key).toBe('ship');
+  // Any relay label but generate's means the pipeline has run, so the board offers it again.
+  expect(stageOf(pr(), clean).relayRan).toBe(false);
+  expect(stageOf(relay('generated'), clean).relayRan).toBe(false);
+  expect(stageOf(relay('generated', 'reviewing'), clean).relayRan).toBe(true);
+  expect(stageOf(relay('security-clean'), clean).relayRan).toBe(true);
   expect(stageOf(relay('needs-human'), clean).why).toStartWith('Ready for you to test.');
   // GitHub's approval isn't enough for relay's high tier.
   expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean)).toMatchObject({ key: 'waiting', secondApproval: true, why: expect.stringContaining('second approval') });

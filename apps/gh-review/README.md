@@ -49,6 +49,7 @@ Your settings live in `~/.gh-review/config.json`, outside the repo. Without one 
 - `defaultRepo`: which repo a bare PR number means when you import one. Defaults to the first repo under `checkouts`.
 - `sessions`: test boxes per repo, for teams where a PR label boots a preview environment and a bot comments when it's up. `{"owner/repo": {"name": "Depot", "label": "preview", "up": "text in the bot's up comment", "ended": "text in its ended comment", "open": ["bin/connect", "--pr", "{number}", "--sandbox", "{sandbox}"]}}`. Today then offers Test on Depot on that repo's PRs: it adds the label, shows the box booting until the up comment lands, and Open runs `open` in your checkout (left running, logged under `~/.gh-review/tunnels`) and opens the first `https://host:port` address in the comment. Stop box removes the label. The sandbox id comes from `--sandbox <id>` in the comment and the end time from `ends at HH:MM UTC`; `ttl` (minutes) is the fallback.
 - `local`: Run locally per repo, `{"owner/repo": {"dir": "~/src/repo-local", "start": ["bin/dev"]}}`. One PR at a time, on purpose: Run locally (`L` on Today) fetches the PR's head into `dir`, checks it out detached (no branch there moves), and starts `start` in its own process group, logging under `~/.gh-review/local`. Moving the slot to another PR asks first and stops the old server; uncommitted changes in `dir` block the move. Use a clone you keep for this, not the one you work in.
+- `relay`: puts a Relay button on the board (see "relay on the board"). `{}` runs `relay run --repo {repo} {number}` from your PATH; `{"command": [...]}` runs your own. Off without it, since relay pushes fixes and comments on the PR.
 - `browser`: the app the server opens a Depot test box or local run in, like `"Google Chrome"`. Defaults to your default browser. GitHub links open from the page itself, all in one shared tab: put that tab in a Chrome split view beside gh-review and every `o` loads there.
 
 ## Board
@@ -69,6 +70,14 @@ My PRs (`/mine`) has a Board link (`b`). On My PRs, `e` marks the selected PR do
 ```
 
 `bin/bug-hunt.ts` runs in the PR head's worktree. It starts the hunt in a cold headless session with the skill's own flags, then calls the skill's `hunt.py render` and `hunt.py post`, so the inline review on GitHub is the skill's. The step's output on the PR page is the skill's `review.md`, and the findings count shows on the board card. `"posts": true` gives that one check your real `gh` and `git`; such a check only runs when picked by name, never in a plain or `auto` review.
+
+### relay on the board
+
+With `relay` in your config, the selected card offers [relay](https://github.com/n8agrin/relay)'s whole pipeline (review loop, security, e2e, describe, status) as one button: Relay ready on a PR relay hasn't run on, Run relay again once any `relay:*` label but `relay:generated` is on it. A click starts it in the background, logged under `~/.gh-review/runs`, and the card shows it running and how it ended. relay works in its own clone, never your checkouts. It runs with the server's environment, so anything e2e needs, like `DEPOT_TOKEN`, has to be there, or point `command` at a script that sets it:
+
+```json
+"relay": { "command": ["~/src/relay/relay", "run", "--repo", "{repo}", "{number}"] }
+```
 
 ## Today
 

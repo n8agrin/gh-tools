@@ -2,6 +2,7 @@
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
 import { listRuns, loadActions, startAction } from './actions';
+import { startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
@@ -361,6 +362,16 @@ const server = Bun.serve({
           else if (body.reset) await reset(body.url);
           else if (String(body.text ?? '').trim()) await ask(body.url, String(body.text).trim());
           return json(chatState(body.url));
+        }
+        if (pathname === '/api/relay') {
+          // relay's whole pipeline, only from a click on the board. It pushes and comments on the PR.
+          const pr = cachedPR(body.url);
+          if (!pr) return json({ error: 'unknown PR' }, 400);
+          try {
+            return json(await startRelay(pr));
+          } catch (e) {
+            return json({ error: (e as Error).message }, 400);
+          }
         }
         if (pathname === '/api/action') {
           const action = (await loadActions()).find((a) => a.key === body.key);

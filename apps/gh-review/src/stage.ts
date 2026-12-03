@@ -23,6 +23,8 @@ export interface Stage {
   risk?: Tier;
   /** Approved once, waiting for the second approval relay's high tier needs. */
   secondApproval?: boolean;
+  /** relay's pipeline has run on the PR at least once, so the board offers to run it again. */
+  relayRan: boolean;
 }
 
 export type Tier = 'low' | 'medium' | 'high';
@@ -36,6 +38,8 @@ export interface Relay {
   securityOpen: boolean;
   needsHuman: boolean;
   approved: boolean;
+  /** Any stage of relay's pipeline has labelled the PR. relay:generated alone doesn't count: generate opens the PR, it isn't a run. */
+  ran: boolean;
 }
 
 const RISK: Tier[] = ['low', 'medium', 'high'];
@@ -54,6 +58,7 @@ export function relayOf(labels: string[]): Relay {
     needsHuman: has('needs-human'),
     // relay:merge-ready is the label's old name.
     approved: has('approved') || has('merge-ready'),
+    ran: labels.some((l) => l.startsWith('relay:') && l !== 'relay:generated'),
   };
 }
 
@@ -84,7 +89,7 @@ const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'p
 /** The stage, from the PR as GitHub shows it and the bug passes kept here. Pure, so the rules are easy to test. */
 export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   const relay = relayOf(pr.labels ?? []);
-  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, ...(relay.risk ? { risk: relay.risk } : {}) };
+  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, relayRan: relay.ran, ...(relay.risk ? { risk: relay.risk } : {}) };
   // relay's clean review counts as a bug pass, like the reviewed label.
   const passed = ev.labelled || ev.passOnHead || relay.clean;
   const blocked =
