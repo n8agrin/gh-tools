@@ -144,31 +144,35 @@ export interface RelayAuto {
   perDay?: number;
   /** How often it looks for new PRs (default 5). */
   everyMinutes?: number;
+  /** Most relay runs going at once, counting ones you started (default 5). Each PR has its own worktree and Depot box. */
+  atOnce?: number;
 }
 
-export const relayAutoLimits = (a: RelayAuto) => ({ perDay: a.perDay ?? 10, everyMinutes: a.everyMinutes ?? 5 });
+export const relayAutoLimits = (a: RelayAuto) => ({ perDay: a.perDay ?? 10, everyMinutes: a.everyMinutes ?? 5, atOnce: a.atOnce ?? 5 });
 
 export interface RelayAutoState {
   /** When auto was turned on. Only PRs opened since then start by themselves; older ones keep the button. */
   since: string;
   /** PRs relay has ever been started on from here, whatever came of it. A failed run isn't retried. */
   tried: Set<string>;
-  /** A relay run is going, started by you or by auto. relay runs one at a time this way. */
-  running: boolean;
+  /** Relay runs going now, started by you or by auto. */
+  running: number;
   startedToday: number;
 }
 
-/** The PR to start relay on now, oldest first, or null. Pure, so the rules are easy to test. */
-export function relayPick(prs: MyPR[], auto: RelayAuto, s: RelayAutoState): MyPR | null {
-  if (s.running || s.startedToday >= relayAutoLimits(auto).perDay) return null;
-  const pick = prs
+/** The PRs to start relay on now, oldest first, within the day and at-once caps. Pure, so the rules are easy to test. */
+export function relayPick(prs: MyPR[], auto: RelayAuto, s: RelayAutoState): MyPR[] {
+  const { perDay, atOnce } = relayAutoLimits(auto);
+  const room = Math.min(atOnce - s.running, perDay - s.startedToday);
+  if (room <= 0) return [];
+  return prs
     .filter((p) => p.requestedAt >= s.since && (!auto.repos || auto.repos.includes(p.repo)) && !relayOf(p.labels).ran && !s.tried.has(p.url))
-    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-  return pick[0] ?? null;
+    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))
+    .slice(0, room);
 }
 
 /** What the server's own relay runs say about the state, for relayPick. */
 export function relayRuns(): Pick<RelayAutoState, 'tried' | 'running'> {
   const runs = listRuns().filter((r) => r.action === 'relay');
-  return { tried: new Set(runs.map((r) => r.prUrl)), running: runs.some((r) => r.status === 'running') };
+  return { tried: new Set(runs.map((r) => r.prUrl)), running: runs.filter((r) => r.status === 'running').length };
 }
