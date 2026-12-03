@@ -1,7 +1,7 @@
 // A small local server: serves the page, returns the queue, and does the two things a browser
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
-import { listRuns, loadActions, startAction } from './actions';
+import { listRuns, loadActions, resumeRuns, startAction } from './actions';
 import { relayAutoLimits, relayPick, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
@@ -108,6 +108,7 @@ async function freshMine() {
 }
 
 markInterrupted();
+await resumeRuns();
 
 const server = Bun.serve({
   port: PORT,
