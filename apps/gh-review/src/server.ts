@@ -1,18 +1,19 @@
 // A small local server: serves the page, returns the queue, and does the two things a browser
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
-import { listRuns, loadActions, startAction } from './actions';
-import { relayAutoLimits, relayPick, relayRuns, startRelay } from './relay';
+import { listRuns, loadActions, resumeRuns, startAction } from './actions';
+import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
-import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
+import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchPulse, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
 import { CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
 import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
 import { autoLimits, autoPick, headKey, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
-import { refusePost } from './origin';
+import { refuseForeign, refusePost } from './origin';
+import { mergedFrom, unionMerged, Watcher } from './watch';
 import { localSlot, releaseSlot, slotBlockers, takeSlot } from './local';
 import { openCommand, sessionState, startTunnel, stopTunnel, tunnelRunning } from './session';
 
@@ -88,9 +89,11 @@ async function freshMentions() {
 // Your merged PRs for the board's Done lane: the last good answer (null until there is one), and why the latest fetch failed.
 let merged: Merged[] | null = null;
 let mergedError: string | null = null;
+// Merges the board watcher saw before the merged search did.
+let seenMerged: Merged[] = [];
 async function freshMerged() {
   try {
-    merged = await fetchMerged();
+    merged = unionMerged(await fetchMerged(), seenMerged);
     mergedError = null;
   } catch (e) {
     mergedError = (e as Error).message;
@@ -98,27 +101,72 @@ async function freshMerged() {
 }
 
 /** Your own open PRs, the same way. */
+// Why the latest fetch failed, so a page reading the cache after the watcher's refetch still sees it's stale.
+let mineError: string | null = null;
 async function freshMine() {
   try {
     const q = await fetchMine();
     saveMine(q);
+    mineError = null;
     return q;
   } catch (e) {
+    mineError = (e as Error).message;
     const cached = cachedMine();
     if (!cached) throw e;
-    return { ...cached, error: (e as Error).message };
+    return { ...cached, error: mineError };
   }
 }
 
+// While a board is open: a cheap look every few seconds, and on any change a fresh My PRs for the pages to read from the cache.
+const watcher = new Watcher(fetchPulse, async (_changed, pulse) => {
+  seenMerged = unionMerged(mergedFrom(pulse.prs), seenMerged);
+  if (merged) merged = unionMerged(merged, seenMerged);
+  await freshMine();
+});
+const encoder = new TextEncoder();
+
+/** A page's line to the watcher: an event each time your open PRs change, and a ping that keeps proxies from closing it. */
+function mineEvents(req: Request) {
+  let off = () => {};
+  let ping: Timer | undefined;
+  const close = () => (off(), clearInterval(ping));
+  req.signal.addEventListener('abort', close);
+  const stream = new ReadableStream({
+    start(c) {
+      const send = (s: string) => {
+        try {
+          c.enqueue(encoder.encode(s));
+        } catch {
+          close();
+        }
+      };
+      send('retry: 5000\n\n');
+      off = watcher.subscribe(({ type, ...data }) => send(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+      ping = setInterval(() => send(': ping\n\n'), 25_000);
+    },
+    cancel: close,
+  });
+  return new Response(stream, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' } });
+}
+
 markInterrupted();
+await resumeRuns();
 
 const server = Bun.serve({
   port: PORT,
   hostname: '127.0.0.1',
   idleTimeout: 60,
-  async fetch(req) {
+  async fetch(req, srv) {
     const { pathname } = new URL(req.url);
     try {
+      if (pathname === '/api/mine/events') {
+        // Another website could otherwise keep the watcher looking. The demo's fixture never changes, so it gets no stream.
+        const refused = refuseForeign(req.headers);
+        if (refused) return json({ error: refused }, 403);
+        if (process.env.GH_REVIEW_MINE_FIXTURE) return new Response(null, { status: 204 });
+        srv.timeout(req, 0);
+        return mineEvents(req);
+      }
       if (pathname === '/api/queue') {
         // ?cached=1 answers from the local copy so the page draws before GitHub replies.
         const extra = () => ({ skipped: getSkipped(), actions: loadedActions, done: listDone(), reviews: reviewSummaries(), live: liveReviews(), ...page });
@@ -132,7 +180,7 @@ const server = Bun.serve({
         const extra = async (prs: MyPR[]) => ({ merged, mergedError, aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...(await pageConfig()) });
         if (new URL(req.url).searchParams.has('cached')) {
           const cached = cachedMine() ?? { prs: [], viewer: '', fetchedAt: null };
-          return json({ ...cached, ...(await extra(cached.prs)) });
+          return json({ ...cached, ...(mineError ? { error: mineError } : {}), ...(await extra(cached.prs)) });
         }
         // Only the board shows merged PRs, so only it pays for the search.
         const [q] = await Promise.all([freshMine(), new URL(req.url).searchParams.has('merged') ? freshMerged() : null]);
@@ -179,7 +227,8 @@ const server = Bun.serve({
         return json({ rows, gate: GATE, findings: findingStats() });
       }
       if (pathname === '/api/ratings') return json(findingRatings(new URL(req.url).searchParams.get('url') ?? ''));
-      if (pathname === '/api/runs') return json(listRuns());
+      // Progress only for each PR's relay run, which is the one the pages show; there's one row per PR and action.
+      if (pathname === '/api/runs') return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r) } : r))));
       if (pathname === '/api/live') return json(liveReviews());
       if (pathname === '/api/pr') {
         const pr = await fetchPR(new URL(req.url).searchParams.get('url') ?? '');
@@ -381,11 +430,11 @@ const server = Bun.serve({
           return json(chatState(body.url));
         }
         if (pathname === '/api/relay') {
-          // relay's whole pipeline, only from a click on the board. It pushes and comments on the PR.
+          // relay's whole pipeline, or one stage of it, only from a click. It pushes and comments on the PR.
           const pr = cachedPR(body.url);
           if (!pr) return json({ error: 'unknown PR' }, 400);
           try {
-            return json(await startRelay(pr));
+            return json(await startRelay(pr, false, typeof body.stage === 'string' ? body.stage : ''));
           } catch (e) {
             return json({ error: (e as Error).message }, 400);
           }
@@ -442,7 +491,7 @@ async function autoReview() {
   }
 })();
 
-/** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It starts one at a time. */
+/** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It keeps up to `atOnce` relay runs going. */
 async function autoRelay() {
   const { relay } = await loadConfig();
   if (!relay?.auto) return setMeta('relayAutoSince', null);
@@ -452,12 +501,12 @@ async function autoRelay() {
   // A stale list could name PRs that have since merged, so a failed fetch waits for the next look.
   if ('error' in q) return;
   const day = new Date().toLocaleDateString('en-CA');
-  const n = startedOn(day, getMeta('relayAutoStarted'));
-  const pr = relayPick(q.prs, relay.auto, { since, startedToday: n, ...relayRuns() });
-  if (!pr) return;
-  await startRelay(pr, true);
-  setMeta('relayAutoStarted', JSON.stringify({ day, n: n + 1 }));
-  console.log(`auto relay ${n + 1} of ${relayAutoLimits(relay.auto).perDay} today: ${pr.repo}#${pr.number}`);
+  let n = startedOn(day, getMeta('relayAutoStarted'));
+  for (const pr of relayPick(q.prs, relay.auto, { since, startedToday: n, ...relayRuns() })) {
+    await startRelay(pr, true);
+    setMeta('relayAutoStarted', JSON.stringify({ day, n: ++n }));
+    console.log(`auto relay ${n} of ${relayAutoLimits(relay.auto).perDay} today: ${pr.repo}#${pr.number}`);
+  }
 }
 
 (async () => {

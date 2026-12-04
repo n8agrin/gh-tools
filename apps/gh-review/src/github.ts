@@ -30,6 +30,8 @@ export interface ReviewPR {
   headRef: string;
   /** The head commit, so a review run on an older one can show as stale. */
   headSha: string;
+  /** Someone turned on GitHub's auto-merge, so it merges by itself once its checks and reviews allow. */
+  autoMerge?: boolean;
   /** CONFLICTING when it can't merge into its base; null while GitHub is still working it out. */
   mergeable: 'MERGEABLE' | 'CONFLICTING' | null;
   defaultBranch: string;
@@ -83,6 +85,7 @@ export interface Queue {
 
 const PR_FIELDS = `
   id number title url isDraft createdAt updatedAt state mergeable
+  autoMergeRequest { enabledAt }
   additions deletions changedFiles reviewDecision
   author { login }
   viewerLatestReview { state submittedAt }
@@ -166,6 +169,7 @@ export function toPR(n: any, viewer: string): ReviewPR {
     baseRef: n.baseRefName ?? '',
     headRef: n.headRefName ?? '',
     headSha: n.headRefOid ?? '',
+    autoMerge: !!n.autoMergeRequest,
     mergeable: n.mergeable === 'CONFLICTING' || n.mergeable === 'MERGEABLE' ? n.mergeable : null,
     defaultBranch: n.repository.defaultBranchRef?.name ?? '',
     stack: n.stack
@@ -278,6 +282,47 @@ export async function fetchMerged(now = new Date()): Promise<Merged[]> {
   const since = new Date(now.getTime() - 2 * 86_400_000).toISOString().slice(0, 10);
   const out = JSON.parse(await gh(['api', 'graphql', '-f', `query=${MERGED}`, '-f', `q=is:pr is:merged author:@me merged:>=${since}`]));
   return out.data.search.nodes.filter((n: any) => n?.url && n.mergedAt && n.repository?.nameWithOwner).map((n: any) => ({ url: n.url, repo: n.repository.nameWithOwner, number: n.number, title: n.title, mergedAt: n.mergedAt }));
+}
+
+/** One of your open PRs as the board watcher sees it: just enough to notice a change. */
+export interface PulsePR {
+  url: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  isDraft: boolean;
+  updatedAt: string;
+  mergedAt: string | null;
+  ci: string | null;
+  conflicting: boolean;
+}
+
+export interface Pulse {
+  prs: PulsePR[];
+  /** GraphQL points left this hour, and when they refill. */
+  remaining: number;
+  resetAt: string;
+}
+
+// A PR's updatedAt moves on pushes, reviews, comments, labels and merges, but not when CI finishes or the base moves under it,
+// so the CI rollup and mergeable ride along.
+// About one point a call: 15 seconds apart is 240 of the 5,000 an hour.
+const PULSE = `
+query($q: String!) {
+  rateLimit { remaining resetAt }
+  search(type: ISSUE, query: $q, first: 100) {
+    nodes { ... on PullRequest { url number title state isDraft updatedAt mergedAt mergeable repository { nameWithOwner } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
+  }
+}`;
+
+/** The cheap look the board watcher takes every few seconds. GraphQL has no 304s, so it asks for as little as it can. */
+export async function fetchPulse(): Promise<Pulse> {
+  const out = JSON.parse(await gh(['api', 'graphql', '-f', `query=${PULSE}`, '-f', `q=${MINE}`])).data;
+  const prs = out.search.nodes
+    .filter((n: any) => n?.url)
+    .map((n: any) => ({ url: n.url, repo: n.repository.nameWithOwner, number: n.number, title: n.title, state: n.state, isDraft: n.isDraft, updatedAt: n.updatedAt, mergedAt: n.mergedAt, ci: n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null, conflicting: n.mergeable === 'CONFLICTING' }));
+  return { prs, remaining: out.rateLimit.remaining, resetAt: out.rateLimit.resetAt };
 }
 
 /** Your GitHub login. */

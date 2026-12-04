@@ -697,3 +697,23 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 @media (max-width: 700px) { .fb { grid-template-columns: minmax(0, 1fr); } .fb .fa { align-items: flex-start; } }
 .inote .btn.sm { font-size: 12.5px; padding: 2px 10px; }
 
+
+/* relay's pipeline on this PR (public/relaybar.js). */
+#relaybar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+#relaybar[hidden] { display: none; }
+#relaybar .rl-when, #relaybar .rl-note { color: var(--muted); }
+#relaybar .rl-err { color: var(--red); }
+#relaybar .rl-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
+#relaybar .rl-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#relaybar .rl-sep { color: var(--muted); }
+#relaybar .rl-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
+#relaybar .rl-pill.done { color: var(--green); border-color: var(--green); }
+#relaybar .rl-pill.now { color: var(--amber); border-color: var(--amber); font-weight: 600; }
+#relaybar .rl-pill.fail { color: var(--red); border-color: var(--red); }
+#relaybar .rl-pill.warn { color: var(--amber); border-color: var(--amber); }
+#relaybar .rl-pill.skip { border-style: dashed; }
+#relaybar button.rl-pill { font: inherit; background: none; cursor: pointer; }
+#relaybar button.rl-pill:hover { background: var(--line); }
+#relaybar button.rl-pill:disabled { opacity: .5; cursor: default; }
+#relaybar .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--amber); animation: rlspin .9s linear infinite; }
+@keyframes rlspin { to { transform: rotate(360deg); } }

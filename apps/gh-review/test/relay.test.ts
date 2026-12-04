@@ -3,25 +3,111 @@ import { relayPick, type RelayAutoState } from '../src/relay';
 
 const pr = (n: number, o: { repo?: string; at?: string; labels?: string[] } = {}) =>
   ({ url: `https://github.com/${o.repo ?? 'a/b'}/pull/${n}`, repo: o.repo ?? 'a/b', number: n, requestedAt: o.at ?? '2026-12-03T10:00:00Z', labels: o.labels ?? [] }) as any;
-const state = (o: Partial<RelayAutoState> = {}): RelayAutoState => ({ since: '2026-12-03T00:00:00Z', tried: new Set(), running: false, startedToday: 0, ...o });
+const state = (o: Partial<RelayAutoState> = {}): RelayAutoState => ({ since: '2026-12-03T00:00:00Z', tried: new Set(), running: 0, startedToday: 0, ...o });
 
-test('auto relay takes the oldest new PR relay has not run on, drafts included', () => {
+test('auto relay takes new PRs relay has not run on, oldest first, drafts included', () => {
   const prs = [pr(2, { at: '2026-12-03T12:00:00Z' }), pr(1, { at: '2026-12-03T11:00:00Z' })];
-  expect(relayPick(prs, {}, state())?.number).toBe(1);
+  expect(relayPick(prs, {}, state()).map((p) => p.number)).toEqual([1, 2]);
   // PRs opened before auto was turned on keep the button instead.
-  expect(relayPick([pr(3, { at: '2026-12-02T23:00:00Z' })], {}, state())).toBeNull();
+  expect(relayPick([pr(3, { at: '2026-12-02T23:00:00Z' })], {}, state())).toEqual([]);
 });
 
 test('auto relay never runs twice on a PR, or on one relay already labelled', () => {
-  expect(relayPick([pr(1)], {}, state({ tried: new Set(['https://github.com/a/b/pull/1']) }))).toBeNull();
-  expect(relayPick([pr(1, { labels: ['relay:risk-low'] })], {}, state())).toBeNull();
+  expect(relayPick([pr(1)], {}, state({ tried: new Set(['https://github.com/a/b/pull/1']) }))).toEqual([]);
+  expect(relayPick([pr(1, { labels: ['relay:risk-low'] })], {}, state())).toEqual([]);
   // generate's label means relay opened it, not that its pipeline ran.
-  expect(relayPick([pr(1, { labels: ['relay:generated'] })], {}, state())?.number).toBe(1);
+  expect(relayPick([pr(1, { labels: ['relay:generated'] })], {}, state()).map((p) => p.number)).toEqual([1]);
 });
 
-test('auto relay waits for a run in flight, stops at the day cap, and keeps to its repos', () => {
-  expect(relayPick([pr(1)], {}, state({ running: true }))).toBeNull();
-  expect(relayPick([pr(1)], {}, state({ startedToday: 10 }))).toBeNull();
-  expect(relayPick([pr(1)], { perDay: 11 }, state({ startedToday: 10 }))?.number).toBe(1);
-  expect(relayPick([pr(1, { repo: 'c/d' }), pr(2)], { repos: ['a/b'] }, state())?.number).toBe(2);
+test('auto relay keeps to atOnce runs, stops at the day cap, and keeps to its repos', () => {
+  expect(relayPick([pr(1)], {}, state({ running: 5 }))).toEqual([]);
+  expect(relayPick([pr(1), pr(2), pr(3)], {}, state({ running: 3 })).map((p) => p.number)).toEqual([1, 2]);
+  expect(relayPick([pr(1), pr(2)], { atOnce: 1 }, state()).map((p) => p.number)).toEqual([1]);
+  expect(relayPick([pr(1), pr(2)], {}, state({ startedToday: 9 })).map((p) => p.number)).toEqual([1]);
+  expect(relayPick([pr(1)], {}, state({ startedToday: 10 }))).toEqual([]);
+  expect(relayPick([pr(1)], { perDay: 11 }, state({ startedToday: 10 })).map((p) => p.number)).toEqual([1]);
+  expect(relayPick([pr(1, { repo: 'c/d' }), pr(2)], { repos: ['a/b'] }, state()).map((p) => p.number)).toEqual([2]);
+});
+
+test("relay's progress lines say which stage it's on and how it ended", async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, at: '2026-12-03T10:00:00Z', pr: 7, ...o });
+  const plan = line({ kind: 'plan', stages: ['loop', 'security', 'e2e', 'describe', 'status'] });
+  expect(summarizeProgress('')).toBeNull();
+  const going = [plan, line({ kind: 'start', stage: 'loop' }), line({ kind: 'end', stage: 'loop' }), line({ kind: 'start', stage: 'security' })].join('\n');
+  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], outcomes: {}, current: 'security' });
+  // A half-written last line, a kind it doesn't know and a newer version are skipped.
+  expect(summarizeProgress(`${going}\n${line({ kind: 'later' })}\n${JSON.stringify({ v: 2, kind: 'done' })}\n{"v":1,"ki`)?.current).toBe('security');
+  const failed = [going, line({ kind: 'end', stage: 'security', error: 'boom' }), line({ kind: 'fail', error: 'security: boom' })].join('\n');
+  expect(summarizeProgress(failed)).toMatchObject({ finished: ['loop'], failedStage: 'security', end: 'fail', error: 'security: boom' });
+  // A stage that fails and runs again is no longer failed.
+  expect(summarizeProgress(`${going}\n${line({ kind: 'end', stage: 'security', error: 'x' })}\n${line({ kind: 'start', stage: 'security' })}`)).not.toHaveProperty('failedStage');
+  expect(summarizeProgress(`${going}\n${line({ kind: 'end', stage: 'security' })}\n${line({ kind: 'stop', why: 'e2e found a problem' })}`)).toMatchObject({ finished: ['loop', 'security'], end: 'stop', why: 'e2e found a problem' });
+});
+
+test('relay runs get their progress file through $RELAY_PROGRESS', async () => {
+  const { rmSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startRelay, relayProgress } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo \'{"v":1,"kind":"plan","stages":["loop"]}\' >> "$RELAY_PROGRESS"'] } }));
+  const pr = { url: 'https://github.com/a/progress/pull/1', repo: 'a/progress', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  try {
+    await startRelay(pr);
+    for (let i = 0; i < 50 && run().status === 'running'; i++) await Bun.sleep(20);
+  } finally {
+    rmSync(file);
+  }
+  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [], outcomes: {} });
+});
+
+test('each stage keeps how it came out, so an e2e that never booted shows as an error', async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, ...o });
+  const text = [line({ kind: 'plan', stages: ['loop', 'e2e'] }), line({ kind: 'end', stage: 'loop', status: 'clean' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })].join('\n');
+  expect(summarizeProgress(text)).toMatchObject({ finished: ['loop', 'e2e'], outcomes: { loop: 'clean', e2e: 'error' }, end: 'done' });
+});
+
+test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async () => {
+  const { rmSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startRelay } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'case "$1" in -h) echo "  -only string";; *) echo "only=[$RELAY_ONLY]";; esac', 'run'] } }));
+  const pr = { url: 'https://github.com/a/only/pull/1', repo: 'a/only', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  const settle = async () => {
+    for (let i = 0; i < 250 && run().status === 'running'; i++) await Bun.sleep(20);
+  };
+  const was = process.env.RELAY_ONLY;
+  process.env.RELAY_ONLY = 'loop';
+  try {
+    await expect(startRelay(pr, false, 'nope')).rejects.toThrow("isn't a relay stage");
+    expect((await startRelay(pr, false, 'e2e')).label).toBe('relay e2e');
+    await settle();
+    expect(run().tail).toBe('only=[e2e]');
+    await startRelay(pr);
+    await settle();
+    expect(run().tail).toBe('only=[]');
+    // A relay built before --only would run everything, so one stage is refused instead.
+    writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo usage', 'run'] } }));
+    await expect(startRelay(pr, false, 'e2e')).rejects.toThrow('predates --only');
+  } finally {
+    rmSync(file);
+    if (was === undefined) delete process.env.RELAY_ONLY;
+    else process.env.RELAY_ONLY = was;
+  }
+});
+
+test('one stage run again keeps the rest of the run it follows', async () => {
+  const { summarizeProgress } = await import('../src/relay');
+  const line = (o: object) => JSON.stringify({ v: 1, ...o });
+  const full = [line({ kind: 'plan', stages: ['loop', 'e2e', 'status'] }), line({ kind: 'end', stage: 'loop', status: 'findings' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })];
+  const again = [line({ kind: 'plan', stages: ['e2e'] }), line({ kind: 'start', stage: 'e2e' })];
+  expect(summarizeProgress([...full, ...again].join('\n'))).toEqual({ stages: ['loop', 'e2e', 'status'], finished: ['loop'], outcomes: { loop: 'findings' }, current: 'e2e', only: 'e2e' });
+  const done = [...full, ...again, line({ kind: 'end', stage: 'e2e', status: 'clean' }), line({ kind: 'stop', why: 'ran e2e only' })];
+  expect(summarizeProgress(done.join('\n'))).toMatchObject({ outcomes: { loop: 'findings', e2e: 'clean' }, end: 'stop', why: 'ran e2e only' });
 });

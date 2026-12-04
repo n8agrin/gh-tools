@@ -4,6 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
+import { relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
@@ -21,6 +22,8 @@ const state = {
   prs: [],
   stages: {},
   merged: null,
+  watching: false,
+  pausedUntil: null,
   mergedError: null,
   // Remembered per browser; it's only how the lane looks.
   doneOpen: (() => {
@@ -67,13 +70,13 @@ function age(iso) {
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
 const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false };
 /** The newest relay run started from here on this PR, if any. */
-const relayRun = (p) => state.runs.find((r) => r.prUrl === p.url && r.action === 'relay');
+const relayRun = (p) => relayRunOf(state.runs, p.url);
 /** relay has run once its labels are on the PR, or a run started here finished before GitHub caught up. */
 const relayRan = (p) => stageOf(p).relayRan || relayRun(p)?.status === 'done';
 
 const matches = (p) => {
   const q = state.filter.trim().toLowerCase();
-  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
+  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...(p.autoMerge ? ['auto-merge'] : []), ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
 };
 
 /** The columns, each with its cards in order, and the flat order the keys walk. */
@@ -110,7 +113,7 @@ function note(p) {
   const live = state.live[p.url];
   if (live) return { busy: true, text: `review ${live.done}/${live.total}${live.left > 5 ? ` · ~${mins(live.left)} left` : ''}` };
   if (state.reviewing.has(p.url)) return { busy: true, text: 'review starting' };
-  if (run) return { busy: true, text: `${run.label.replace(/\?$/, '').toLowerCase()} running` };
+  if (run) return { busy: true, text: run.action === 'relay' && relayStep(run) ? `${run.label} · ${relayStep(run)}` : `${run.label.replace(/\?$/, '').toLowerCase()} running` };
   const s = stageOf(p);
   const bits = [];
   if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'relay');
@@ -143,7 +146,7 @@ function card(p, stack) {
   const relay = !state.relay
     ? ''
     : rr?.status === 'running'
-      ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} running</span></button>`
+      ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} · ${esc(relayStep(rr) || 'running')}</span></button>`
       : `<button data-do="relay" class="relay" title="${esc(rr?.status === 'failed' ? `The last run failed:\n${rr.tail ?? ''}` : "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
   const open = selected
     ? `<div class="why">${esc(s.why)}</div>
@@ -153,8 +156,8 @@ function card(p, stack) {
          <div class="row2"><button data-do="page">PR page <kbd>↵</kbd></button>${s.next !== 'hunt' ? '<button data-do="review">Review <kbd>⇧R</kbd></button>' : ''}<button data-do="aside">Aside <kbd>x</kbd></button>${primary[1] !== 'o' ? '<button data-do="github">GitHub <kbd>o</kbd></button>' : ''}</div>
        </div>`
     : '';
-  return `<div class="card${p.isDraft ? ' draft' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
-    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}</div>
+  return `<div class="card${p.isDraft ? ' draft' : ''}${p.autoMerge ? ' auto' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
+    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}${p.autoMerge ? '<span class="auto-tag" title="GitHub auto-merge is on: it merges by itself once checks and reviews allow">auto-merge</span>' : ''}</div>
     <div class="ttl" title="${esc(p.title)}">${esc(p.title)}</div>
     <div class="m2"><span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
     ${open}
@@ -246,7 +249,7 @@ const KEYS = [
   [['⇧L'], "Run relay's whole pipeline on the PR, with relay in your config"],
   [['x'], 'Set the PR aside until it changes'],
   [['u'], 'Undo the last set aside'],
-  [['/'], 'Filter by title, repo, #number, stage, label or reviewer'],
+  [['/'], 'Filter by title, repo, #number, stage, label or reviewer (auto-merge finds those set to merge)'],
   [['esc'], 'Clear the filter'],
   [['v', 'm'], 'The same PRs as a list, on My PRs'],
   [['q'], 'Go to the review queue'],
@@ -276,8 +279,8 @@ function render() {
   document.title = open.length ? `(${open.length}) Board` : 'Board';
   const when = state.fetchedAt ? new Date(state.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   const stale = state.error && state.prs.length;
-  $('#fetched').textContent = state.loading ? 'Refreshing…' : stale ? `Couldn't refresh, showing ${when}` : when ? `Updated ${when}` : '';
-  $('#fetched').title = stale ? state.error : '';
+  $('#fetched').textContent = state.loading ? 'Refreshing…' : stale ? `Couldn't refresh, showing ${when}` : when ? `${state.watching ? 'Live, updated' : 'Updated'} ${when}` : '';
+  $('#fetched').title = stale ? state.error : state.watching ? 'Watching GitHub every 15 seconds' : state.pausedUntil ? `GitHub is slow or low on points, so the next look is at ${new Date(state.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('#fetched').classList.toggle('stale', !!stale);
   $('#theme').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
   const needs = open.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
@@ -308,6 +311,31 @@ async function load() {
   state.loading = false;
   render();
 }
+
+// The server looks at GitHub every few seconds while this page is open and visible, and says when one of your PRs changed.
+// It has already refetched by then, so the page reads the cache. A hidden tab lets go, so it holds no connection and costs no points.
+let events = null;
+function watchMine() {
+  if (events || document.hidden) return;
+  events = new EventSource('/api/mine/events');
+  let opened = false;
+  // Changes while the line was down (a restart, a hidden tab) sent nothing, so a reconnect catches up first.
+  events.onopen = () => (opened ? load() : (opened = true));
+  events.onerror = () => ((state.watching = false), render());
+  const live = (on, until = null) => ((state.watching = on), (state.pausedUntil = until), render());
+  events.addEventListener('live', () => live(true));
+  events.addEventListener('paused', (e) => live(false, JSON.parse(e.data).until));
+  events.addEventListener('mine', async () => {
+    const res = await fetch('/api/mine?cached=1').then((r) => r.json()).catch(() => null);
+    if (res?.prs) apply(res), live(true);
+  });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return watchMine(), state.fetchedAt && Date.now() - Date.parse(state.fetchedAt) > 15_000 && load();
+  events?.close();
+  events = null;
+  state.watching = false;
+});
 
 async function pollRuns() {
   const had = state.runs.some((r) => r.status === 'running') || state.reviewing.size || Object.keys(state.live).length;
@@ -504,6 +532,7 @@ const pending = sessionStorage.getItem('toast');
 if (pending) sessionStorage.removeItem('toast'), (state.status = pending);
 load();
 pollRuns();
+watchMine();
 
 // Review-request notifications reach you from this page too, not only from the queue.
 watchQueue();

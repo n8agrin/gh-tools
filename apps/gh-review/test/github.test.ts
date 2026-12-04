@@ -15,6 +15,8 @@ test('reads a search result into rows', async () => {
   expect(autosave.requestedVia).toEqual(['frontend']);
   expect(autosave.ci).toBe('failure');
   expect(autosave.requestedAt < autosave.updatedAt).toBe(true);
+  expect(autosave.autoMerge).toBe(false);
+  expect(q.prs.find((p) => p.number === 63910)!.autoMerge).toBe(true);
 });
 
 test('fills action templates', () => {
