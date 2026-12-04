@@ -123,3 +123,24 @@ test('one stage run again keeps the rest of the run it follows', async () => {
   const done = [...full, ...again, line({ kind: 'end', stage: 'e2e', status: 'clean' }), line({ kind: 'stop', why: 'ran e2e only' })];
   expect(summarizeProgress(done.join('\n'))).toMatchObject({ outcomes: { loop: 'findings', e2e: 'clean' }, end: 'stop', why: 'ran e2e only' });
 });
+
+test('relay runs from your checkout of the repo, so it reads the .relay.yaml there', async () => {
+  const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startRelay } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-')));
+  const pr = { url: 'https://github.com/a/cwd/pull/1', repo: 'a/cwd', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  try {
+    writeFileSync(file, JSON.stringify({ checkouts: { 'a/cwd': checkout }, checks: [], relay: { command: ['sh', '-c', 'pwd'] } }));
+    await startRelay(pr);
+    for (let i = 0; i < 250 && run().status === 'running'; i++) await Bun.sleep(20);
+    expect(run().tail).toBe(checkout);
+  } finally {
+    rmSync(file);
+    rmSync(checkout, { recursive: true });
+  }
+});

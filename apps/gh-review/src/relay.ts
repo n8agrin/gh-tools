@@ -19,7 +19,7 @@ export const STAGES = ['loop', 'security', 'e2e', 'describe', 'status'];
  * exported RELAY_ONLY can't turn it into one stage.
  */
 export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promise<Run> {
-  const { relay } = await loadConfig();
+  const { relay, checkouts } = await loadConfig();
   if (!relay) throw new Error('relay is off. Add "relay": {} to your config to run it from the board.');
   if (stage && !STAGES.includes(stage)) throw new Error(`${stage} isn't a relay stage.`);
   const command = relay.command?.length ? relay.command : RELAY_RUN;
@@ -29,7 +29,11 @@ export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promis
   const last = stage ? listRuns().find((r) => r.prUrl === pr.url && r.action === 'relay') : undefined;
   const carried = last && last.status !== 'running' && existsSync(progressFile(last.log)) ? readFileSync(progressFile(last.log), 'utf8') : '';
   // relay appends each stage's start and end here, so the board and the PR page can show where it is.
-  return startAction({ key: 'relay', label, command }, pr, (log) => {
+  // relay runs from your checkout of the repo, so it picks up an untracked .relay.yaml there and your
+  // git identity for that repo. It works in its own clone either way.
+  const checkout = checkouts[pr.repo] && expand(checkouts[pr.repo]);
+  const cwd = checkout && existsSync(checkout) ? checkout : undefined;
+  return startAction({ key: 'relay', label, command, cwd }, pr, (log) => {
     if (carried) writeFileSync(progressFile(log), carried);
     return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage };
   });
