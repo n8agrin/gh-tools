@@ -92,6 +92,21 @@ test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async ()
     await startRelay(pr);
     await settle();
     expect(run().tail).toBe('only=[]');
+    // The check runs a ~ path the way the run itself does.
+    const { mkdtempSync, chmodSync } = await import('node:fs');
+    const { homedir } = await import('node:os');
+    const { basename } = await import('node:path');
+    const dir = mkdtempSync(join(homedir(), '.gh-review-test-'));
+    try {
+      writeFileSync(join(dir, 'relay'), '#!/bin/sh\ncase "$2" in -h) echo "  -only string";; *) echo "only=[$RELAY_ONLY]";; esac\n');
+      chmodSync(join(dir, 'relay'), 0o755);
+      writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: [`~/${basename(dir)}/relay`, 'run'] } }));
+      await startRelay(pr, false, 'e2e');
+      await settle();
+      expect(run().tail).toBe('only=[e2e]');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
     // A relay built before --only would run everything, so one stage is refused instead.
     writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command: ['sh', '-c', 'echo usage', 'run'] } }));
     await expect(startRelay(pr, false, 'e2e')).rejects.toThrow('predates --only');
@@ -110,4 +125,25 @@ test('one stage run again keeps the rest of the run it follows', async () => {
   expect(summarizeProgress([...full, ...again].join('\n'))).toEqual({ stages: ['loop', 'e2e', 'status'], finished: ['loop'], outcomes: { loop: 'findings' }, current: 'e2e', only: 'e2e' });
   const done = [...full, ...again, line({ kind: 'end', stage: 'e2e', status: 'clean' }), line({ kind: 'stop', why: 'ran e2e only' })];
   expect(summarizeProgress(done.join('\n'))).toMatchObject({ outcomes: { loop: 'findings', e2e: 'clean' }, end: 'stop', why: 'ran e2e only' });
+});
+
+test('relay runs from your checkout of the repo, so it reads the .relay.yaml there', async () => {
+  const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startRelay } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-')));
+  const pr = { url: 'https://github.com/a/cwd/pull/1', repo: 'a/cwd', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  try {
+    writeFileSync(file, JSON.stringify({ checkouts: { 'a/cwd': checkout }, checks: [], relay: { command: ['sh', '-c', 'pwd'] } }));
+    await startRelay(pr);
+    for (let i = 0; i < 250 && run().status === 'running'; i++) await Bun.sleep(20);
+    expect(run().tail).toBe(checkout);
+  } finally {
+    rmSync(file);
+    rmSync(checkout, { recursive: true });
+  }
 });
