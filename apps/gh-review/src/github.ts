@@ -42,6 +42,11 @@ export interface ReviewPR {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   /** You pulled it in yourself (say, it merged before you got to it) rather than being asked. */
   imported?: boolean;
+  /**
+   * It left your requests without your review: someone else approved it (a teammate's review clears a team
+   * request), it merged or closed, or the request was taken off. It stays in the queue until you clear it.
+   */
+  left?: 'merged' | 'closed' | 'approved' | 'unrequested';
 }
 
 /** A PR you approved or asked changes on, which goes to Done. */
@@ -331,7 +336,7 @@ export interface Imported {
   at: string;
 }
 
-export async function fetchQueue(imported: Imported[] = []): Promise<Queue> {
+export async function fetchQueue(imported: Imported[] = [], previous: ReviewPR[] = []): Promise<Queue> {
   // A fixture file lets the app run without GitHub, for demos and tests.
   const fixture = process.env.GH_REVIEW_FIXTURE;
   const search = (q: string, n: number) => gh(['api', 'graphql', '-f', `query=${QUERY}`, '-f', `q=${q}`, '-F', `n=${n}`]).then((r) => JSON.parse(r).data);
@@ -345,7 +350,43 @@ export async function fetchQueue(imported: Imported[] = []): Promise<Queue> {
   const reviewed: ReviewedPR[] = (byMe?.search.nodes ?? [])
     .filter((n: any) => n?.number && ['APPROVED', 'CHANGES_REQUESTED'].includes(n.viewerLatestReview?.state))
     .map((n: any) => ({ pr: toPR(n, viewer), review: n.viewerLatestReview.state, at: n.viewerLatestReview.submittedAt }));
+  // PRs from the last fetch that the searches no longer find stay, fetched one by one, until you clear them.
+  const gone = fixture ? [] : previous.filter((p) => !p.imported && !prs.some((x) => x.url === p.url) && !reviewed.some((r) => r.pr.url === p.url));
+  const kept = gone.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt)).slice(0, MAX_LEFT);
+  const fresh = await fetchNodes(kept.map((p) => p.url)).catch(() => null);
+  kept.forEach((prev, k) => {
+    // A failed fetch keeps the last copy rather than dropping the row.
+    const n = fresh ? fresh[k] : undefined;
+    if (n === null) return;
+    const out = n ? stillLeft(prev, n, viewer) : { pr: { ...prev, left: prev.left ?? 'unrequested' } };
+    if ('reviewed' in out) reviewed.push(out.reviewed);
+    else prs.push(out.pr);
+  });
   return { viewer, fetchedAt: new Date().toISOString(), prs, reviewed };
+}
+
+/** Enough rows that a busy week stays visible, few enough for one GraphQL call. */
+const MAX_LEFT = 60;
+
+/** Why a PR that left your requests did, most final first. */
+export function leftReason(pr: ReviewPR): NonNullable<ReviewPR['left']> {
+  if (pr.state === 'MERGED') return 'merged';
+  if (pr.state === 'CLOSED') return 'closed';
+  if (pr.reviewDecision === 'APPROVED' || (pr.approvals ?? 0) > 0) return 'approved';
+  return 'unrequested';
+}
+
+/**
+ * A PR from the last fetch that the searches no longer find, read fresh. Your own approval or changes request
+ * sends it to Done; a comment-only review with the request still on the timeline keeps it a plain request;
+ * anything else keeps the row where it was asked, marked with why it left.
+ */
+export function stillLeft(prev: ReviewPR, n: any, viewer: string): { pr: ReviewPR } | { reviewed: ReviewedPR } {
+  const pr = toPR(n, viewer);
+  const mine = n.viewerLatestReview;
+  if (['APPROVED', 'CHANGES_REQUESTED'].includes(mine?.state)) return { reviewed: { pr, review: mine.state, at: mine.submittedAt } };
+  const keep = { ...pr, requestedVia: prev.requestedVia, requestedAt: prev.requestedAt };
+  return { pr: commentedOnly(n, viewer) ? keep : { ...keep, left: leftReason(pr) } };
 }
 
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
@@ -364,17 +405,24 @@ export function parsePRRef(text: string, defaultRepo: string | null = null): str
   return num && defaultRepo ? `https://github.com/${defaultRepo}/pull/${num[1]}` : null;
 }
 
-/** PRs you imported, fresh from GitHub in one call. Their age counts from when you imported them. */
-export async function fetchImported(list: Imported[], viewer: string): Promise<ReviewPR[]> {
-  if (!list.length) return [];
-  const parts = list.map((i, k) => {
-    const [, owner, name, number] = i.url.match(PR_URL)!;
+/** PR nodes by url in one GraphQL call, in the same order; null for one GitHub couldn't find. */
+async function fetchNodes(urls: string[]): Promise<any[]> {
+  if (!urls.length) return [];
+  const parts = urls.map((url, k) => {
+    const [, owner, name, number] = url.match(PR_URL)!;
     return `p${k}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { ${PR_FIELDS} } }`;
   });
   const data = JSON.parse(await gh(['api', 'graphql', '-f', `query=query { ${parts.join('\n')} }`])).data;
+  return urls.map((_, k) => data?.[`p${k}`]?.pullRequest ?? null);
+}
+
+/** PRs you imported, fresh from GitHub in one call. Their age counts from when you imported them. */
+export async function fetchImported(list: Imported[], viewer: string): Promise<ReviewPR[]> {
+  if (!list.length) return [];
+  const found = await fetchNodes(list.map((i) => i.url));
   return list
     .map((i, k) => {
-      const n = data[`p${k}`]?.pullRequest;
+      const n = found[k];
       if (!n) return null;
       const pr = toPR(n, viewer);
       return { ...pr, requestedVia: 'direct' as const, requestedAt: i.at, imported: true };

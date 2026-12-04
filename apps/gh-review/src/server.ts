@@ -44,7 +44,10 @@ const me = async () => viewer() ?? (await fetchViewer());
 /** The review queue, fresh from GitHub and saved, or the last good copy with the error when GitHub fails. */
 async function freshQueue() {
   try {
-    const q = await fetchQueue(listImported());
+    // The last fetch, less what you cleared since, so PRs that left your requests stay until you clear them.
+    const doneAt = new Map(listDone().map((d) => [d.pr.url, d.doneAt]));
+    const previous = (cachedQueue()?.prs ?? []).filter((p) => (doneAt.get(p.url) ?? '') < p.requestedAt);
+    const q = await fetchQueue(listImported(), previous);
     saveQueue(q);
     saveReviewed(q.reviewed);
     return q;
@@ -191,7 +194,8 @@ const server = Bun.serve({
           : await Promise.all([freshQueue(), freshMine(), freshMentions()]);
         const today = buildToday({
           viewer: queue.viewer || mine.viewer,
-          queue: queue.prs,
+          // PRs that moved on without you wait in the queue for you to clear, not on Today.
+          queue: queue.prs.filter((p) => !p.left),
           done: new Set(listDone().map((d) => d.pr.url)),
           skipped: getSkipped(),
           summaries: reviewSummaries(),
@@ -472,7 +476,7 @@ async function autoReview() {
   const doneAt = new Map(listDone().map((d) => [d.pr.url, d.doneAt]));
   const hidden = new Set(q.prs.filter((p) => (skipped[p.url] ?? '') >= p.updatedAt || (doneAt.get(p.url) ?? '') >= p.requestedAt).map((p) => p.url));
   const state = { repos: new Set(Object.keys(checkouts ?? {})), seen: new Set(heads.map((h) => headKey(h.url, h.headSha))), hidden, running, startedToday: n };
-  for (const pr of autoPick(q.prs, state, limits)) {
+  for (const pr of autoPick(q.prs.filter((p) => !p.left), state, limits)) {
     await startReview(pr.url, []);
     setMeta('autoStarted', JSON.stringify({ day, n: ++n }));
     console.log(`auto review ${n} of ${limits.perDay} today: ${pr.repo}#${pr.number}`);

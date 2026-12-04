@@ -2,13 +2,13 @@
 :root, :root[data-theme="dark"] {
   --bg: #1c1b19; --panel: #211f1c; --hover: #25231f; --sel: #2c2a25; --pick: #29282a; --line: #302e2a;
   --text: #d6d1c4; --strong: #e9e4d7; --muted: #958f82; --faint: #69655c;
-  --add: #9db48f; --del: #c79483; --red: #e0654c; --amber: #d29d47; --green: #9db48f; --edge: #bfa979; --calm: #8ea3b5; --auto: #a993d6;
+  --add: #9db48f; --del: #c79483; --red: #e0654c; --amber: #d29d47; --green: #9db48f; --edge: #bfa979; --calm: #8ea3b5; --auto: #a993d6; --merged: #a98fd0;
   color-scheme: dark;
 }
 :root[data-theme="light"] {
   --bg: #f3f1ec; --panel: #ebe8e1; --hover: #ece9e2; --sel: #e3dfd5; --pick: #e6e3e0; --line: #dcd7cc;
   --text: #3a3731; --strong: #22201c; --muted: #6e695f; --faint: #9a958a;
-  --add: #4f7a45; --del: #a5583f; --red: #c4412b; --amber: #a2701c; --green: #4f7a45; --edge: #8a7448; --calm: #52708a; --auto: #7558a8;
+  --add: #4f7a45; --del: #a5583f; --red: #c4412b; --amber: #a2701c; --green: #4f7a45; --edge: #8a7448; --calm: #52708a; --auto: #7558a8; --merged: #7353a8;
   color-scheme: light;
 }
 
@@ -98,6 +98,16 @@ main { order: 1; flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; sc
 .row.picked { background: var(--pick); border-left-color: var(--muted); }
 .row[aria-selected="true"] { background: var(--sel); border-left-color: var(--edge); }
 .row.aside { opacity: .6; }
+/* Moved on without you: GitHub's colors for merged and approved, a tinted row and a stripe so they read at a glance. */
+.row.left { border-left-color: var(--c); background: color-mix(in srgb, var(--c) 7%, transparent); }
+.row.left.picked { background: var(--pick); }
+.row.left[aria-selected="true"] { background: var(--sel); }
+.row.left .subject { font-weight: 400; color: var(--muted); }
+.row.merged { --c: var(--merged); }
+.row.approved { --c: var(--green); }
+.row.closed, .row.unrequested { --c: var(--faint); }
+.moved { flex-shrink: 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--bg); background: var(--c); border-radius: 2px; padding: 0 5px; }
+.section .ghost { padding: 1px 8px; }
 .check {
   width: 15px; height: 15px; border-radius: 3px; border: 1.5px solid var(--faint); cursor: pointer;
   color: var(--bg); font-size: 11px; font-weight: 700; line-height: 12px; text-align: center;
