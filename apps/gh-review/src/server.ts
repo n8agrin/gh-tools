@@ -487,7 +487,7 @@ async function autoReview() {
   }
 })();
 
-/** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It starts one at a time. */
+/** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It keeps up to `atOnce` relay runs going. */
 async function autoRelay() {
   const { relay } = await loadConfig();
   if (!relay?.auto) return setMeta('relayAutoSince', null);
@@ -497,12 +497,12 @@ async function autoRelay() {
   // A stale list could name PRs that have since merged, so a failed fetch waits for the next look.
   if ('error' in q) return;
   const day = new Date().toLocaleDateString('en-CA');
-  const n = startedOn(day, getMeta('relayAutoStarted'));
-  const pr = relayPick(q.prs, relay.auto, { since, startedToday: n, ...relayRuns() });
-  if (!pr) return;
-  await startRelay(pr, true);
-  setMeta('relayAutoStarted', JSON.stringify({ day, n: n + 1 }));
-  console.log(`auto relay ${n + 1} of ${relayAutoLimits(relay.auto).perDay} today: ${pr.repo}#${pr.number}`);
+  let n = startedOn(day, getMeta('relayAutoStarted'));
+  for (const pr of relayPick(q.prs, relay.auto, { since, startedToday: n, ...relayRuns() })) {
+    await startRelay(pr, true);
+    setMeta('relayAutoStarted', JSON.stringify({ day, n: ++n }));
+    console.log(`auto relay ${n} of ${relayAutoLimits(relay.auto).perDay} today: ${pr.repo}#${pr.number}`);
+  }
 }
 
 (async () => {
