@@ -72,6 +72,8 @@ export interface RelayProgress {
   finished: string[];
   /** How each finished stage came out, from the receipt it left: clean, findings, stuck, error or skipped. */
   outcomes: Record<string, string>;
+  /** The commit each finished stage's outcome is at, when relay says (its end event's head). */
+  heads: Record<string, string>;
   /** The stage going now, if any. */
   current?: string;
   /** Set when the latest run redid just this stage. */
@@ -101,7 +103,7 @@ export function summarizeProgress(text: string): RelayProgress | null {
       if (p && stages.length === 1 && p.stages.includes(stages[0])) {
         delete p.end, delete p.why, delete p.error;
         p.only = stages[0];
-      } else p = { stages, finished: [], outcomes: {} };
+      } else p = { stages, finished: [], outcomes: {}, heads: {} };
       continue;
     }
     if (!p) continue;
@@ -111,7 +113,7 @@ export function summarizeProgress(text: string): RelayProgress | null {
       // A stage that runs again starts clean.
       if (p.failedStage === s) delete p.failedStage, delete p.error;
       p.finished = p.finished.filter((x) => x !== s);
-      delete p.outcomes[s];
+      delete p.outcomes[s], delete p.heads[s];
     }
     else if (e.kind === 'end') {
       delete p.current;
@@ -119,6 +121,7 @@ export function summarizeProgress(text: string): RelayProgress | null {
       else {
         if (!p.finished.includes(e.stage)) p.finished.push(String(e.stage));
         if (e.status) p.outcomes[String(e.stage)] = String(e.status);
+        if (e.head) p.heads[String(e.stage)] = String(e.head);
       }
     } else if (e.kind === 'done' || e.kind === 'stop' || e.kind === 'fail') {
       delete p.current;
