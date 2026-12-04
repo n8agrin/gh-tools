@@ -228,7 +228,9 @@ const server = Bun.serve({
       }
       if (pathname === '/api/ratings') return json(findingRatings(new URL(req.url).searchParams.get('url') ?? ''));
       // Progress only for each PR's relay run, which is the one the pages show; there's one row per PR and action.
-      if (pathname === '/api/runs') return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r) } : r))));
+      // A relay run also gets the PR's head as last fetched, so a stage done at an older commit shows as out of date.
+      if (pathname === '/api/runs')
+        return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r), prHead: cachedPR(r.prUrl)?.headSha } : r))));
       if (pathname === '/api/live') return json(liveReviews());
       if (pathname === '/api/pr') {
         const pr = await fetchPR(new URL(req.url).searchParams.get('url') ?? '');
