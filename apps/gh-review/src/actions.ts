@@ -12,6 +12,8 @@ export interface Action {
   key: string;
   label: string;
   command: string[];
+  /** Where the command runs; gh-review's own folder when unset. */
+  cwd?: string;
 }
 
 export interface Run {
@@ -55,7 +57,7 @@ export async function startAction(action: Action, pr: ReviewPR, extraEnv: (log: 
   const cmd = ['-c', '"$@"; code=$?; echo $code > "$0"; exit $code', `${log}.exit`, ...action.command.map((part) => expand(fill(part, pr)))];
   const out = openSync(log, 'a');
   const err = openSync(`${log}.err`, 'a');
-  const child = spawn('sh', cmd, { cwd: ROOT, env, detached: true, stdio: ['ignore', out, err] });
+  const child = spawn('sh', cmd, { cwd: action.cwd ?? ROOT, env, detached: true, stdio: ['ignore', out, err] });
   closeSync(out);
   closeSync(err);
   run.pid = child.pid;
