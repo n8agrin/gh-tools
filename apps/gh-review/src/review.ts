@@ -10,6 +10,7 @@ import { findingsNote, parseFindings, saveFindings } from './findings';
 import { appPath, DANGER, expand, loadConfig, noCheckout, ROOT, type Check } from './config';
 import { keepFindings, pathFloor, type RedPath } from './signal';
 import { verifyTaste } from './taste';
+import { verifyGuideNotes } from './guidenotes';
 import { decideLane } from './lane';
 import { saidLines, VERDICTS, verifyHunt } from './hunt';
 import { laneFindings, parseRelayReview } from './relayreview';
@@ -188,6 +189,24 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return JSON.stringify(await verifyHunt(kept, { read, ask }));
     } catch (e) {
       return JSON.stringify({ ...kept, verify_error: (e as Error).message });
+    }
+  }
+  if (check.key === 'guide') {
+    // A refuter reads each Verify and Untested note against the code and drops the ones that don't hold.
+    const verifyPrompt = await Bun.file(join(ROOT, 'prompts/guide-verify.md')).text();
+    const verifySchema = await Bun.file(join(ROOT, 'prompts/guide-verify.schema.json')).text();
+    const read = async (path: string) => {
+      const f = Bun.file(join(cwd, path));
+      return (await f.exists()) ? f.text() : null;
+    };
+    const ask = async (text: string) => {
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, model: check.model, minutes: 10 });
+      return v.structured_output ?? JSON.parse(v.result);
+    };
+    try {
+      return JSON.stringify(await verifyGuideNotes(out, { read, ask }));
+    } catch (e) {
+      return JSON.stringify({ ...out, verify_error: (e as Error).message });
     }
   }
   if (check.key !== 'taste') return JSON.stringify(out);

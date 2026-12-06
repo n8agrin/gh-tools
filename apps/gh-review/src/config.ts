@@ -130,10 +130,10 @@ export function upgradeChecks(checks: Check[]): Check[] {
 
 // How this works and Narration retold what the file summaries already say, so no run makes them any more.
 const RETIRED = new Set(['explain', 'narrate']);
-// relay's reviewer finds what Check and Taste did, with one refuter behind every finding.
-const REPLACED_BY_RELAY = new Set(['check', 'taste']);
+// relay's reviewer is the bug hunt, with a refuter behind every finding. Taste asks a different question, so it stays.
+const REPLACED_BY_RELAY = new Set(['check']);
 
-/** With relay in your config, its read-only reviewer takes the place of Check and Taste, where Check was. */
+/** With relay in your config, its read-only reviewer takes the place of Check, where Check was. */
 export function relayChecks(checks: Check[], relay?: Relay): Check[] {
   const kept = checks.filter((c) => !RETIRED.has(c.key));
   if (!relay || relay.review === false) return kept;

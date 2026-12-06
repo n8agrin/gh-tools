@@ -39,10 +39,10 @@ const checks: Check[] = [
   { key: 'narrate', label: 'Narration', optional: true },
 ];
 
-test('with relay in the config its reviewer takes Check\'s place and Taste goes; How this works and Narration go for everyone', () => {
+test('with relay in the config its reviewer takes Check\'s place and Taste stays; How this works and Narration go for everyone', () => {
   expect(relayChecks(checks).map((c) => c.key)).toEqual(['brief', 'check', 'taste', 'files']);
   const withRelay = relayChecks(checks, { command: ['~/src/relay/relay', 'run', '--repo', '{repo}', '{number}'] });
-  expect(withRelay.map((c) => c.key)).toEqual(['brief', 'relay', 'files']);
+  expect(withRelay.map((c) => c.key)).toEqual(['brief', 'relay', 'taste', 'files']);
   expect(withRelay[1]).toEqual(relayReviewCheck({ command: ['~/src/relay/relay'] }));
   expect(withRelay[1].command).toEqual(['~/src/relay/relay', 'review', '--repo', '{repo}', '--dry-run', '--json', '--force', '{number}']);
   expect(withRelay[1].skipOnMine).toBe(true);

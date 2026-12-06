@@ -273,16 +273,18 @@ const briefFixes = (steps) =>
     return m ? [{ file: fullPath(m[1]), lines: m[2] ? `${m[2]}${m[3] ? `-${m[3]}` : ''}` : '', kind: 'fix', note: f.fix }] : [];
   });
 
-// relay's reviewer, when it ran, is the one source of notes: each finding survived its refuter.
+// relay's reviewer, when it ran, is the bug hunt; the brief's fixes, the guide's notes and taste sit beside it.
 const relayOf = (steps) => doneOutput(steps, 'relay');
 const SEVS = ['important', 'nit', 'pre-existing'];
 const isSev = (x) => SEVS.includes(x.kind);
 function allNotes(steps) {
   const rv = relayOf(steps);
-  if (rv) return (rv.findings ?? []).map((f) => ({ id: f.id, file: fullPath(f.file), lines: f.lines, kind: f.sev, note: f.title, scenario: f.body, instances: f.instances ?? [], category: f.sev }));
+  const hunt = rv
+    ? (rv.findings ?? []).map((f) => ({ id: f.id, file: fullPath(f.file), lines: f.lines, kind: f.sev, note: f.title, scenario: f.body, instances: f.instances ?? [], category: f.sev }))
+    : (doneOutput(steps, 'check')?.findings ?? []).map((f) => ({ ...f, kind: 'finding' }));
   return [
+    ...hunt,
     ...briefFixes(steps),
-    ...(doneOutput(steps, 'check')?.findings ?? []).map((f) => ({ ...f, kind: 'finding' })),
     ...(doneOutput(steps, 'guide')?.notes ?? []),
     ...tasteQuestions(doneOutput(steps, 'taste')).map((q) => ({ file: q.file, lines: q.lines, kind: 'taste', note: q.question, why: q.why, art: priorArt(q), example: q.example, lens: q.lens })),
   ];
@@ -810,7 +812,7 @@ function laneSection(steps, r) {
   // One approve for the whole brief: answering yes to every decision is what approving means here.
   const n = b.decisions?.length ?? 0;
   if ((lane === 'approve' || lane === 'answer') && !mine) body += `<span class="dacts"><button class="btn primary" type="button" data-decide="approve">${n ? `Accept ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n}`} and approve` : 'Approve'}</button></span>`;
-  // relay's findings replace the brief's fixes; a run without relay still shows them.
+  // With relay, the fixes are Fix notes in Findings, next to the rest.
   if (b.fixes?.length && !relayOf(steps)) body += `<span class="kicker">Worth fixing before merge</span><ul class="mfixes">${b.fixes.map((f) => `<li>${t(f.fix)} ${where(f.where)}</li>`).join('')}</ul>`;
   const why = [];
   for (const x of b.raises ?? []) why.push(`<p><span class="tag up">Raised</span> ${t(x.why)} ${where(x.where)}${x.quote ? `<code class="quote">${esc(x.quote)}</code>` : ''}</p>`);
@@ -990,7 +992,10 @@ function feedbackSection(m, steps) {
   const same = [...new Set(issues.values())].reduce((a, g) => a + g.notes.length, 0);
   if (rv) {
     const n = (k) => items.filter((x) => x.kind === k).length;
-    const counts = [n('important') && `<span class="c-red">${n('important')} Important</span>`, n('nit') && plural(n('nit'), 'Nit'), n('pre-existing') && `${n('pre-existing')} Pre-existing`].filter(Boolean).join(' · ');
+    const counts = [n('important') && `<span class="c-red">${n('important')} Important</span>`, n('nit') && plural(n('nit'), 'Nit'), n('pre-existing') && `${n('pre-existing')} Pre-existing`, n('fix') && `${n('fix')} ${n('fix') === 1 ? 'Fix' : 'Fixes'}`, n('check') && `${n('check')} Verify`, n('test-gap') && `${n('test-gap')} Untested`, n('taste') && `${n('taste')} Taste`].filter(Boolean).join(' · ');
+    // What the refuter took out of the guide's notes, one click away so a wrong drop can be caught.
+    const gone = doneOutput(steps, 'guide')?.dropped ?? [];
+    if (gone.length) body += `<details class="fwhy"><summary>The refuter dropped ${plural(gone.length, 'Verify or Untested note')}</summary>${gone.map((x) => `<p>${t(x.note)} ${whereLink(`${x.file}:${x.lines}`, m.r?.headSha)} <span class="faint">${t(x.reason)}</span></p>`).join('')}</details>`;
     return bsec('feedback', 'Findings', `<div class="huntb">${body}${foot}</div>`, `<span class="sub">${counts || 'none'}${added ? ` · ${added} in your review` : ''}</span>`);
   }
   const head = `${h ? `<span class="sig c-${tone}"><i></i>${esc(word)}</span>` : ''}<span class="sub">${plural(items.length, 'note')}${same ? ` · ${same} about the same issue` : ''}${added ? ` · ${added} in your review` : ''}</span>`;
