@@ -737,3 +737,4 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 #relaybar .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--amber); animation: rlspin .9s linear infinite; }
 @keyframes rlspin { to { transform: rotate(360deg); } }
 .fsrc { margin: 0; font-size: 13px; color: var(--muted); }
+.inote .nt b.k-important { color: var(--red); } .inote .nt b.k-nit { color: var(--amber); } .inote .nt b.k-pre-existing { color: var(--muted); }

@@ -1628,7 +1628,7 @@ function diffHtml(path, notes) {
     const here = n && at.get(n);
     if (!here) return '';
     at.delete(n);
-    return here.map((x) => `<div class="inote"><div class="nt"><b>${NOTE_WORD[x.kind] ?? ''}</b> ${t(x.note)}${exampleHtml(x.example, path)}</div>${noteBtn(path, n, x)}${rateBtns(x)}</div>`).join('');
+    return here.map((x) => `<div class="inote"><div class="nt"><b class="${isSev(x) ? `k-${x.kind}` : ''}">${NOTE_WORD[x.kind] ?? ''}</b> ${t(x.note)}${isSev(x) && x.scenario ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p></details>` : ''}${exampleHtml(x.example, path)}</div>${noteBtn(path, n, x)}${rateBtns(x)}</div>`).join('');
   };
   const lang = langOf(path);
   let shown = 0;
@@ -1651,6 +1651,17 @@ function diffHtml(path, notes) {
   return parts.join('') + more;
 }
 
+// The new-side line numbers the diff shows for a file, so a note there can sit inline.
+function shownLines(path) {
+  const out = new Set();
+  let left = MAX_LINES;
+  for (const h of state.diff?.[path]?.hunks ?? []) {
+    for (const l of h.lines.slice(0, left)) if (l[0] !== '-') out.add(Number(l[2]));
+    left -= Math.min(left, h.lines.length);
+  }
+  return out;
+}
+
 function fileView(m, path) {
   const f = m.files.find((x) => x.file === path) ?? m.lists?.routine.find((x) => x.file === path) ?? { file: path, color: null, note: '', add: 0, del: 0 };
   const sizes = state.pr.files.find((x) => x.path === path);
@@ -1664,7 +1675,10 @@ function fileView(m, path) {
   // The link under the name is plain so it can be dragged or opened in a split pane.
   let html = `<div class="fview"><div class="fhead"><span class="names"><span class="dir">${esc(dir)}</span><span class="line"><span class="base">${esc(base(path))}</span><span class="n"><span class="add">+${add}</span> <span class="del">−${del}</span></span><span class="lvl ${levelCls}">${esc(level)}</span></span><a class="rawlink" href="${esc(fileUrl(path))}" target="_blank" rel="noreferrer" title="This file in the PR on GitHub">${esc(fileUrl(path).replace(/^https:\/\//, ''))}</a></span>`;
   html += `<span class="acts">${isMd(path) ? `<button class="btn ${state.mdRendered ? 'on' : ''}" type="button" id="f-md" title="Rendered markdown or the diff (m)">${state.mdRendered ? 'Diff' : 'Rendered'} <kbd>m</kbd></button>` : ''}<button class="btn" type="button" id="f-split" title="Side by side or one column (s)">${state.split ? 'Unified' : 'Split'} <kbd>s</kbd></button><button class="btn ${$('#chat').hidden ? '' : 'on'}" type="button" id="f-ask">Ask Claude <kbd>c</kbd></button><button class="btn" type="button" id="f-gh">GitHub <kbd>o</kbd></button><button class="btn ${done ? '' : 'primary'}" type="button" id="f-mark">${done ? 'Reviewed ✓' : 'Mark reviewed'}<kbd>space</kbd></button></span></div>`;
-  const noteLines = notes.map((n) => {
+  // A note whose line is in the diff reads there, on its line; only the rest are listed up here.
+  const rendered = isMd(path) && state.mdRendered;
+  const onDiff = rendered ? new Set() : shownLines(path);
+  const noteLines = notes.filter((n) => !onDiff.has(Number(String(n.lines ?? '').split('-')[0]))).map((n) => {
     const line = n.lines ? `<span class="at">line ${esc(String(n.lines))}</span>` : '';
     const scenario = n.scenario ? ` <span class="why">${t(n.scenario)}</span>` : '';
     const art = n.art ? ` <a class="ref-l" href="${safe(n.art.url)}" target="_blank" rel="noreferrer">prior art</a>` : '';
