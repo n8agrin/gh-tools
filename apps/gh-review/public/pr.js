@@ -273,7 +273,13 @@ const briefFixes = (steps) =>
     return m ? [{ file: fullPath(m[1]), lines: m[2] ? `${m[2]}${m[3] ? `-${m[3]}` : ''}` : '', kind: 'fix', note: f.fix }] : [];
   });
 
+// relay's reviewer, when it ran, is the one source of notes: each finding survived its refuter.
+const relayOf = (steps) => doneOutput(steps, 'relay');
+const SEVS = ['important', 'nit', 'pre-existing'];
+const isSev = (x) => SEVS.includes(x.kind);
 function allNotes(steps) {
+  const rv = relayOf(steps);
+  if (rv) return (rv.findings ?? []).map((f) => ({ id: f.id, file: fullPath(f.file), lines: f.lines, kind: f.sev, note: f.title, scenario: f.body, instances: f.instances ?? [], category: f.sev }));
   return [
     ...briefFixes(steps),
     ...(doneOutput(steps, 'check')?.findings ?? []).map((f) => ({ ...f, kind: 'finding' })),
@@ -282,8 +288,8 @@ function allNotes(steps) {
   ];
 }
 // Everything the agents wrote is marked AI, and says what kind of note it is.
-const NOTE_WORD = { finding: 'AI · Bug:', check: 'AI · Verify:', 'test-gap': 'AI · Untested:', taste: 'AI · Taste:', fix: 'AI · Fix:' };
-const isCheck = (n) => n.kind === 'check' || n.kind === 'finding';
+const NOTE_WORD = { important: 'AI · Important:', nit: 'AI · Nit:', 'pre-existing': 'AI · Pre-existing:', finding: 'AI · Bug:', check: 'AI · Verify:', 'test-gap': 'AI · Untested:', taste: 'AI · Taste:', fix: 'AI · Fix:' };
+const isCheck = (n) => n.kind === 'check' || n.kind === 'finding' || n.kind === 'important';
 
 // The files to read and the routine ones, decided once so the sidebar, the numbers and the map agree.
 // A file on a red path or with a Check finding always gets read, even when the guide called it routine.
@@ -299,6 +305,12 @@ function fileItems(steps) {
   const all = [...g.files, ...(state.pr?.files ?? []).filter((f) => !seen.has(f.path)).map((f) => ({ file: f.path, color: 'yellow', note: '', routine: true }))];
   const found = {};
   for (const x of doneOutput(steps, 'check')?.findings ?? []) if ((RANK[x.color] ?? 0) > (RANK[found[x.file]] ?? -1)) found[x.file] = x.color;
+  // relay's Important findings put their file in Read in full; any other finding at least in Skim.
+  for (const x of relayOf(steps)?.findings ?? []) {
+    const color = x.sev === 'important' ? 'red' : 'yellow';
+    const file = fullPath(x.file);
+    if ((RANK[color] ?? 0) > (RANK[found[file]] ?? -1)) found[file] = color;
+  }
   const items = all.map((f) => {
     const color = floor.has(f.file) ? 'red' : (RANK[found[f.file]] ?? -1) > (RANK[f.color] ?? 1) ? found[f.file] : f.color;
     return { ...f, color, add: sizes[f.file]?.additions ?? 0, del: sizes[f.file]?.deletions ?? 0, routine: (f.routine || pattern.has(f.file)) && !floor.has(f.file) && !found[f.file] };
@@ -525,7 +537,7 @@ function sidebar(m) {
   const d = doneOutput(m.steps, 'description');
   const nGaps = d ? d.gaps.length + (d.ui_change && !d.has_screenshots ? 1 : 0) : 0;
   const gaps = d?.verdict === 'no description' ? 'no description' : nGaps ? plural(nGaps, 'gap') : '';
-  html += `<div class="grp"><span class="glabel"><span>Read first</span><span>${R.has('brief') ? 'read' : ''}</span></span>${item('brief', 'Brief: the call, claims and shape', lane?.decisions?.length ? plural(lane.decisions.length, 'question') : gaps, !!(lane?.decisions?.length || gaps))}</div>`;
+  html += `<div class="grp"><span class="glabel"><span>Read first</span><span>${R.has('brief') ? 'read' : ''}</span></span>${item('brief', relayOf(m.steps) ? 'Brief: the call and findings' : 'Brief: the call, claims and shape', lane?.decisions?.length ? plural(lane.decisions.length, 'question') : gaps, !!(lane?.decisions?.length || gaps))}</div>`;
   for (const grp of m.groups) {
     const count = `${grp.files.filter((f) => R.has(f.file)).length}/${grp.files.length}`;
     html += `<div class="grp"><span class="glabel"><span>${esc(grp.label)}</span><span>${count}</span></span>`;
@@ -534,7 +546,9 @@ function sidebar(m) {
       const checks = ns.filter(isCheck).length;
       const untested = ns.filter((n) => n.kind === 'test-gap').length;
       const taste = ns.filter((n) => n.kind === 'taste').length;
-      const meta = !m.lists ? `+${f.add} −${f.del}` : checks ? `${checks} check` : untested ? `${untested} untested` : taste ? `${taste} taste` : `${mins(f)}m`;
+      const imp = ns.filter((n) => n.kind === 'important').length;
+      const nits = ns.filter((n) => n.kind === 'nit').length;
+      const meta = !m.lists ? `+${f.add} −${f.del}` : imp ? `${imp} Important` : nits ? plural(nits, 'Nit') : checks ? `${checks} check` : untested ? `${untested} untested` : taste ? `${taste} taste` : `${mins(f)}m`;
       const mine = state.comments.filter((c) => c.path === f.file).length;
       const talk = threadCount(f.file);
       html += item(f.file, base(f.file), [meta, talk && `${talk} 💬`, mine && `${mine} yours`].filter(Boolean).join(' · '), checks > 0);
@@ -662,7 +676,7 @@ function stepBody(step) {
 }
 
 // Steps the brief and the files already show. Anything else, like the optional checks, gets its own section.
-const SHOWN = ['gate', 'worktree', 'brief', 'merge', 'help', 'explain', 'guide', 'description', 'signal', 'check', 'taste', 'risk', 'files', 'narrate'];
+const SHOWN = ['relay', 'gate', 'worktree', 'brief', 'merge', 'help', 'explain', 'guide', 'description', 'signal', 'check', 'taste', 'risk', 'files', 'narrate'];
 
 // The first sentence of each step leads in bold, so the list reads as a summary at a glance.
 function howStep(s, sha) {
@@ -764,12 +778,26 @@ function mergeSection(steps, r) {
 }
 
 // The lane, the intent and the decisions that need you, front and center.
+// The brief's risk tier and the reviewer count it asks for (low, medium, high).
+const TIER = {
+  low: ['Low', 'green', '1 light pass', 'One reviewer; a skim is enough'],
+  medium: ['Medium', 'yellow', '1 full review', 'One reviewer reads it all'],
+  high: ['High', 'red', '2 full reviews', 'Two reviewers read it all'],
+};
+// A section you open when you want it: claims, conversation and description.
+const foldSection = (id, title, sub, body, open) => `<details class="bsec bfold" id="c-${id}" data-sec="${id}"${open ? ' open' : ''}><summary class="shead"><h2>${esc(title)}</h2>${sub ? `<span class="sub">${sub}</span>` : ''}</summary><div class="sec-body">${body}</div></details>`;
+
 function laneSection(steps, r) {
   const b = doneOutput(steps, 'brief');
   if (!b) return steps.brief && steps.brief.status !== 'skipped' ? bsec('lane', 'Brief', stepBody(steps.brief), '', 'first') : '';
   const lane = LANE[b.lane] ? b.lane : 'answer';
   const where = (w) => (w ? whereLink(w, r.headSha) : '');
-  let body = `<div class="mcall c-${LANE_TONE[lane]}"><span class="mword"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div>`;
+  const call = `<div class="mcall c-${LANE_TONE[lane]}"><span class="mword"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div>`;
+  // With a risk tier the call reads as three answers: how risky, how many reviewers, what you do.
+  const tier = TIER[b.tier];
+  let body = !tier
+    ? call
+    : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${b.tier_why ? `<span class="msub">${t(b.tier_why)}</span>` : ''}</div><div class="vcell"><span class="kicker">Reviewers</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div></div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   if (lead) body += `<p class="mreason">${lead}</p>`;
   if (b.behavior_change && !/^none/i.test(b.behavior_change)) body += `<p class="mwhy"><b>Behavior change:</b> ${t(b.behavior_change)}</p>`;
@@ -782,7 +810,8 @@ function laneSection(steps, r) {
   // One approve for the whole brief: answering yes to every decision is what approving means here.
   const n = b.decisions?.length ?? 0;
   if ((lane === 'approve' || lane === 'answer') && !mine) body += `<span class="dacts"><button class="btn primary" type="button" data-decide="approve">${n ? `Accept ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n}`} and approve` : 'Approve'}</button></span>`;
-  if (b.fixes?.length) body += `<span class="kicker">Worth fixing before merge</span><ul class="mfixes">${b.fixes.map((f) => `<li>${t(f.fix)} ${where(f.where)}</li>`).join('')}</ul>`;
+  // relay's findings replace the brief's fixes; a run without relay still shows them.
+  if (b.fixes?.length && !relayOf(steps)) body += `<span class="kicker">Worth fixing before merge</span><ul class="mfixes">${b.fixes.map((f) => `<li>${t(f.fix)} ${where(f.where)}</li>`).join('')}</ul>`;
   const why = [];
   for (const x of b.raises ?? []) why.push(`<p><span class="tag up">Raised</span> ${t(x.why)} ${where(x.where)}${x.quote ? `<code class="quote">${esc(x.quote)}</code>` : ''}</p>`);
   for (const x of b.lowers ?? []) why.push(`<p><span class="tag down">Lowered</span> ${t(x.why)} ${where(x.where)}</p>`);
@@ -792,7 +821,7 @@ function laneSection(steps, r) {
 }
 
 // Every claim from the issue and the description, with what settles it.
-function claimsSection(b, r) {
+function claimsSection(b, r, fold = false) {
   if (!b?.claims?.length) return '';
   const rows = b.claims
     .map((c) => {
@@ -801,6 +830,8 @@ function claimsSection(b, r) {
     })
     .join('');
   const open = b.claims.filter((c) => ['unverified', 'not_done', 'contradicted'].includes(c.status)).length;
+  const bad = b.claims.some((c) => ['not_done', 'contradicted'].includes(c.status));
+  if (fold) return foldSection('claims', 'What the agent checked', open ? `${plural(open, 'claim')} still open` : 'Every claim settled', `<div class="claims"><table><thead><tr><th>Claim</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>`, bad);
   return bsec('claims', 'What the agent checked', `<div class="claims"><table><thead><tr><th>Claim</th><th>Status</th><th>Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>`, `<span class="sub">${open ? `${plural(open, 'claim')} still open` : 'Every claim settled'}</span>`);
 }
 
@@ -828,7 +859,7 @@ const huntOf = (steps) => {
 };
 // Every note the agents wrote, in one list you pick from: bugs first, then fixes, spots to verify and taste.
 // Add to review puts it straight into your pending review on its line; you can edit it there before you submit.
-const FB_ORDER = { finding: 0, fix: 1, check: 2, 'test-gap': 3, taste: 4 };
+const FB_ORDER = { important: 0, nit: 1, 'pre-existing': 2, finding: 3, fix: 4, check: 5, 'test-gap': 6, taste: 7 };
 function feedbackItems(m) {
   return m.notes
     .filter((x) => x.kind in FB_ORDER && x.file)
@@ -865,13 +896,16 @@ function addNote(x) {
 
 // Each kind of note gets its own group, in FB_ORDER, with a line on where it came from.
 const FB_GROUP = {
+  important: ['Important', 'should be fixed before merge'],
+  nit: ['Nits', 'minor, worth fixing'],
+  'pre-existing': ['Pre-existing', 'bugs that were here before this PR'],
   finding: ['Bugs', 'from the bug hunt, checked by the skeptic'],
   fix: ['Fixes', 'worth making before merge, from the brief'],
   check: ['Verify', 'spots the reading guide wants a person to check'],
   'test-gap': ['Untested', 'behavior no test covers'],
   taste: ['Taste', 'duplicate code and simpler ways to write it'],
 };
-const FB_CHIP = { finding: 'Bug', fix: 'Fix', check: 'Verify', 'test-gap': 'Untested', taste: 'Taste' };
+const FB_CHIP = { important: 'Important', nit: 'Nit', 'pre-existing': 'Pre-existing', finding: 'Bug', fix: 'Fix', check: 'Verify', 'test-gap': 'Untested', taste: 'Taste' };
 const lineOf = (x) => Number(String(x.lines ?? '').split('-')[0]) || 1;
 // Names a note is about: camelCase or snake_case identifiers and `code` spans, which tell one issue from another.
 const namesIn = (x) => new Set([...(x.note ?? '').matchAll(/`([^`]+)`|\b([a-z]+[A-Z]\w*|[a-z]+_[a-z_]+)\b/g)].map((g) => g[1] ?? g[2]));
@@ -891,9 +925,10 @@ const fbHide = () => !!localStorage.getItem('fbHide');
 
 function feedbackSection(m, steps) {
   const h = huntOf(steps);
+  const rv = relayOf(steps);
   const items = feedbackItems(m);
-  const pending = !h && pendingBody(steps.check);
-  if (!items.length && !h && !pending) return '';
+  const pending = !h && !rv && (pendingBody(steps.relay) || pendingBody(steps.check));
+  if (!items.length && !h && !rv && !pending) return '';
   const added = items.filter(inEither).length;
   const issues = sameIssue(items);
   const kinds = Object.keys(FB_ORDER).filter((k) => items.some((x) => x.kind === k));
@@ -919,7 +954,9 @@ function feedbackSection(m, steps) {
     const l = state.diff && diffLine(x.file, lineOf(x));
     const place = done || summed ? '' : l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}, the nearest changed line</span>` : state.diff && !l ? '<span class="fplace">Not in the diff, so it goes in the summary</span>' : '';
     const tone = x.kind === 'finding' && x.color === 'red' ? ' red' : '';
-    return `<div class="fb${done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${x.scenario ? `<p class="why">${t(x.scenario)}</p>` : ''}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
+    // relay's reasoning is there when you want it, folded so the list stays a list.
+    const why = !x.scenario ? '' : isSev(x) ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p>${x.instances?.length ? `<p class="faint">Also at ${x.instances.map((w) => whereLink(w, m.r?.headSha)).join(', ')}</p>` : ''}</details>` : `<p class="why">${t(x.scenario)}</p>`;
+    return `<div class="fb${done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${why}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
   };
   const groups = kinds
     .filter((k) => !state.fbKind || state.fbKind === k)
@@ -930,13 +967,15 @@ function feedbackSection(m, steps) {
     })
     .join('');
   let body = '';
+  if (rv?.skipped) body += `<p class="mwhy"><b>relay review skipped:</b> ${t(rv.skipped)}</p>`;
+  else if (rv) body += `<p class="fsrc">${items.length ? '' : '<b>No findings.</b> '}From relay review${rv.backend ? ` (${esc(rv.backend)}${rv.costUsd ? `, $${rv.costUsd.toFixed(2)}` : ''})` : ''}. Nothing goes to the author unless you add it.</p>`;
   if (h) body += `<p class="mwhy"><b>Bug hunt:</b> ${t(h.verdict_why)}${h.verdict_moved ? ` <span class="faint">Was dangerous; came down because ${esc(h.verdict_moved)}.</span>` : ''}</p>`;
   if (pending) body += pending;
   if (items.length) {
     const chip = (k, label, n) => `<button type="button" class="fchip${(state.fbKind ?? null) === k ? ' on' : ''}${k ? ` k-${k}` : ''}" data-fb-kind="${k ?? ''}" aria-pressed="${(state.fbKind ?? null) === k}">${label} ${n}</button>`;
     body += `<div class="fbar"><div class="fchips" role="group" aria-label="Show notes of one kind">${chip(null, 'All', items.length)}${kinds.map((k) => chip(k, FB_CHIP[k], items.filter((x) => x.kind === k).length)).join('')}</div><label class="fhide"><input type="checkbox" id="fb-hide" ${hide ? 'checked' : ''}>Hide what's in your review</label></div>`;
   }
-  body += groups ? `<div class="fbs">${groups}</div>` : items.length ? `<p class="faint">${hide && added ? 'Everything here is in your review.' : 'Nothing of this kind.'}</p>` : '<p class="faint">Nothing to send the author.</p>';
+  body += groups ? `<div class="fbs">${groups}</div>` : rv && !items.length ? '' : items.length ? `<p class="faint">${hide && added ? 'Everything here is in your review.' : 'Nothing of this kind.'}</p>` : '<p class="faint">Nothing to send the author.</p>';
   const extra = [];
   if (h?.already_said?.length) extra.push(`<details><summary>Already raised on the PR, so left out (${h.already_said.length})</summary><ul>${h.already_said.map((x) => `<li>${t(x)}</li>`).join('')}</ul></details>`);
   if (h?.dropped?.length) extra.push(`<details><summary>Dropped by the skeptic (${h.dropped.length})</summary><ul>${h.dropped.map((x) => `<li>${t(x.note)} <span class="faint">${esc(shortName(x.file))}:${esc(String(x.lines).split('-')[0])} · ${t(x.reason)}</span></li>`).join('')}</ul></details>`);
@@ -949,6 +988,11 @@ function feedbackSection(m, steps) {
     : '';
   const [word, tone] = h ? HUNT[h.verdict] : [];
   const same = [...new Set(issues.values())].reduce((a, g) => a + g.notes.length, 0);
+  if (rv) {
+    const n = (k) => items.filter((x) => x.kind === k).length;
+    const counts = [n('important') && `<span class="c-red">${n('important')} Important</span>`, n('nit') && plural(n('nit'), 'Nit'), n('pre-existing') && `${n('pre-existing')} Pre-existing`].filter(Boolean).join(' · ');
+    return bsec('feedback', 'Findings', `<div class="huntb">${body}${foot}</div>`, `<span class="sub">${counts || 'none'}${added ? ` · ${added} in your review` : ''}</span>`);
+  }
   const head = `${h ? `<span class="sig c-${tone}"><i></i>${esc(word)}</span>` : ''}<span class="sub">${plural(items.length, 'note')}${same ? ` · ${same} about the same issue` : ''}${added ? ` · ${added} in your review` : ''}</span>`;
   return bsec('feedback', 'Feedback for the author', `<div class="huntb">${body}${extra.join('')}${foot}</div>`, head);
 }
@@ -1029,7 +1073,13 @@ function brief(m) {
   }
 
   // The brief first, then what the agents found, then the reading plan and the rest. A legacy run keeps its old order.
-  html += legacy ? plan + listenSection(m) + help + claimsSection(bf, r) + shapeSection(bf) + hunt + convo + desc + how + taste : hunt + claimsSection(bf, r) + shapeSection(bf) + taste + plan + convo + how + desc + listenSection(m);
+  // Design A: the verdict and decisions, relay's findings, then what you open when you want it.
+  // A run without relay keeps the old order, so a config that hasn't moved still reads the same.
+  const relayed = !!relayOf(steps) || !!steps.relay;
+  const none = !r && !liveRun() ? `<p class="riskwhy">No review yet. <button class="link" type="button" id="run">Run review</button> (⇧R) to get the brief and the findings.</p>` : '';
+  if (legacy) html += plan + listenSection(m) + help + claimsSection(bf, r) + shapeSection(bf) + hunt + convo + desc + how + taste;
+  else if (relayed || !r) html += none + hunt + claimsSection(bf, r, true) + (talk ? foldSection('conversation', 'Conversation', 'From GitHub, read only', talk) : '') + foldSection('description', 'Description', pr.body.trim() ? '' : 'None', `<div class="desc2">${written}${gaps}</div>`, false);
+  else html += hunt + claimsSection(bf, r) + shapeSection(bf) + taste + plan + convo + how + desc + listenSection(m);
   for (const s of r?.steps ?? []) if (!SHOWN.includes(s.key)) html += bsec(s.key, s.label, `<div class="other">${hasFindings(s.key) && s.status === 'done' && pr.mine ? findingsPick(r, s) : ''}${stepBody(s)}</div>`);
 
   const read = state.reviewed.has('brief');
@@ -1327,7 +1377,7 @@ function openDraft(path, side, line, code, text = '', editId = null, from = null
 // It opens with [AI finding, triaged by @you], then says what kind of note it is: Verify: for a spot to check, Untested: for a behavior no test covers, Taste: for a question, Fix: for a suggested change; a bug is just the bug.
 const me = () => state.queue?.viewer || state.mineList?.viewer || '';
 const aiHead = () => (me() ? `**[AI finding, triaged by @${me()}]**` : '**[AI finding]**');
-const NOTE_PREFIX = { check: 'Verify: ', 'test-gap': 'Untested: ', taste: 'Taste: ', fix: 'Fix: ', finding: '' };
+const NOTE_PREFIX = { important: '', nit: 'Nit: ', 'pre-existing': 'Pre-existing: ', check: 'Verify: ', 'test-gap': 'Untested: ', taste: 'Taste: ', fix: 'Fix: ', finding: '' };
 const noteText = (x, path) => [aiHead(), `${NOTE_PREFIX[x.kind] ?? ''}${x.note}`, x.scenario, exampleMd(x.example, path ?? x.file), x.art?.url ? `Prior art: ${x.art.url}` : ''].filter(Boolean).join('\n\n');
 const firstLine = (text) => text.replace(/^\*\*\[AI finding[^\]]*\]\*\*\s*/, 'AI: ').split('\n')[0];
 const noteKey = (x) => `${x.kind}:${x.note}`;
@@ -1343,7 +1393,7 @@ function noteBtn(path, line, x) {
 }
 
 // Useful or noise on each Check and Taste note, kept locally so /calibration can show each lens's hit rate.
-const rateSource = (x) => (x.kind === 'finding' ? 'check' : x.kind === 'taste' ? 'taste' : null);
+const rateSource = (x) => (isSev(x) ? 'relay' : x.kind === 'finding' ? 'check' : x.kind === 'taste' ? 'taste' : null);
 function rateBtns(x) {
   if (!rateSource(x)) return '';
   const k = noteKey(x);
@@ -1357,7 +1407,7 @@ async function rate(x, rating) {
   if (rating) state.ratings[k] = rating;
   else delete state.ratings[k];
   render();
-  const res = await post('/api/rate', { url, key: k, source: rateSource(x), category: x.kind === 'finding' ? x.category : x.lens, rating });
+  const res = await post('/api/rate', { url, key: k, source: rateSource(x), category: x.kind === 'finding' || isSev(x) ? x.category : x.lens, rating });
   if (res?.error) status(`Couldn't save the rating: ${res.error}`);
 }
 
