@@ -39,6 +39,10 @@ Work in this order.
    - lowers: the evidence that keeps the lane down despite a sensitive area: an equivalence or regression test, a flag, a prior bug pass, no runtime change. Each: why, quote (may be empty), where.
    - fixes: for block, or small concrete changes worth making before merge in any lane: at most 4, each one sentence of at most 25 words with path:line. Not style points.
 
+6. Risk tier. How much review the PR needs, judged from what the diff can break, never from who wrote it or what the description claims. Reviewers see it as how many people should look and how closely.
+   - tier: low when it cannot plausibly break anything a user or another engineer relies on (docs, comments, tests only, a rename with no behavior change, code behind a flag that is off everywhere); medium when it changes behavior somewhere in a way a careful full review can check; high when it touches auth, permissions, tenancy or data isolation, data migrations or deletes, payments, secrets, CI or deploy config, concurrency, or anything whose failure is hard to see or undo. When unsure between two, pick the higher. The tier and the lane are separate: a well-tested high-risk change can still be approve.
+   - tier_why: one sentence of at most 25 words naming the specific thing in this diff that sets the tier.
+
 Areas this repo calls out as needing care: {{danger}}. Use them to decide what goes in Decisions and raises, not to pick a lane by topic.
 
 Use repo-relative paths exactly as they appear in the diff. Write plainly; no headings or markdown in the fields.

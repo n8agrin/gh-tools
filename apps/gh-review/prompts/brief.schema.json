@@ -2,6 +2,8 @@
   "type": "object",
   "properties": {
     "lane": { "type": "string", "enum": ["approve", "answer", "read", "block"] },
+    "tier": { "type": "string", "enum": ["low", "medium", "high"] },
+    "tier_why": { "type": "string", "description": "the one thing in the diff that sets the tier, one sentence" },
     "intent": { "type": "string", "description": "what changes for a user or caller, one sentence" },
     "kind": { "type": "string", "description": "one or two words, like perf refactor" },
     "behavior_change": { "type": "string", "description": "any behavior that changes, or none intended" },
@@ -74,5 +76,5 @@
       }
     }
   },
-  "required": ["lane", "intent", "kind", "behavior_change", "decisions", "claims", "groups", "raises", "lowers", "fixes"]
+  "required": ["lane", "tier", "tier_why", "intent", "kind", "behavior_change", "decisions", "claims", "groups", "raises", "lowers", "fixes"]
 }

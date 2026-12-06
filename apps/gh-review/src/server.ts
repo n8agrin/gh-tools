@@ -368,7 +368,7 @@ const server = Bun.serve({
           // Local only: your useful-or-noise call on a note, for the hit rates on /calibration.
           if (!/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(body.url)) return json({ error: 'not a PR URL' }, 400);
           const rating = body.rating === 'useful' || body.rating === 'noise' ? body.rating : null;
-          if (!body.key || !['check', 'taste'].includes(body.source)) return json({ error: 'missing the note' }, 400);
+          if (!body.key || !['check', 'taste', 'relay'].includes(body.source)) return json({ error: 'missing the note' }, 400);
           rateFinding(body.url, String(body.key), body.source, String(body.category || 'other'), rating);
           return json({ ok: true });
         }

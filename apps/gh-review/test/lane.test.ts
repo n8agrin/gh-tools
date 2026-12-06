@@ -48,3 +48,12 @@ test('keeps the AI answer so a rerun of Check can start from it again', () => {
   const first = decideLane(ai, [], [{ file: 'a.ts', lines: '1', color: 'red', note: 'x' }]);
   expect(decideLane(first.ai, [], []).lane).toBe('approve');
 });
+
+test('the brief carries a risk tier, a red path is never low, and old briefs have none', () => {
+  expect(readBrief({ ...ai, tier: 'high', tier_why: 'New IAM role.' })).toMatchObject({ tier: 'high', tier_why: 'New IAM role.' });
+  expect(readBrief({ ...ai, tier: 'huge' }).tier).toBe('medium');
+  expect(readBrief(ai).tier).toBeUndefined();
+  const floor = [{ file: 'billing/charge.ts', why: 'billing' }];
+  expect(decideLane({ ...ai, tier: 'low', tier_why: 'tests only' }, floor)).toMatchObject({ tier: 'medium', tier_why: 'Changes billing, which your config marks red.' });
+  expect(decideLane({ ...ai, tier: 'high', tier_why: 'x' }, floor).tier).toBe('high');
+});

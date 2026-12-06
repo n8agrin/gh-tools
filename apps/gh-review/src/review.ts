@@ -12,6 +12,7 @@ import { keepFindings, pathFloor, type RedPath } from './signal';
 import { verifyTaste } from './taste';
 import { decideLane } from './lane';
 import { saidLines, VERDICTS, verifyHunt } from './hunt';
+import { laneFindings, parseRelayReview } from './relayreview';
 
 export const READONLY_BIN = join(ROOT, 'bin', 'readonly');
 
@@ -152,6 +153,8 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     const r = await run(check.command.map(fill).map(expand), cwd, env, minutes * 60_000, procs);
     if (r.timedOut) throw new Error(`timed out after ${minutes} minutes`);
     if (r.code !== 0) throw new Error((r.err || r.out).trim().slice(-2000) || `${check.command[0]} exited ${r.code}`);
+    // relay prints its receipt; the page reads the findings from it.
+    if (check.key === 'relay') return JSON.stringify(parseRelayReview(r.out));
     return r.out.trim() + (await saveToolFindings(check, pr, findingsFile, reviewId));
   }
   if (!check.prompt) throw new Error(`${check.label} has neither a prompt nor a command in your config.`);
@@ -347,15 +350,18 @@ export async function startReview(url: string, extras: string[], only: string[] 
       }),
     );
 
-    // The brief runs beside Check, so a red finding raises the lane once both are in. It starts again
-    // from the AI's own answer, so a rerun of Check that clears the finding lowers it back.
+    // The brief runs beside the bug hunt (relay's reviewer, or Check), so a finding that would break users
+    // raises the lane once both are in. It starts again from the AI's own answer, so a rerun that clears
+    // the finding lowers it back.
     const br = steps.find((s) => s.key === 'brief');
-    const chk = steps.find((s) => s.key === 'check');
+    const hunt = steps.find((s) => s.key === 'relay') ?? steps.find((s) => s.key === 'check');
     const redid = (k: string) => checks.some((c) => c.key === k);
-    if (br?.status === 'done' && chk?.status === 'done' && (redid('brief') || redid('check'))) {
+    if (br?.status === 'done' && hunt?.status === 'done' && (redid('brief') || redid(hunt.key))) {
       const prev = JSON.parse(br.output!);
       const floor = pathFloor(pr.files.map((f) => f.path), config.red ?? []);
-      if (prev.ai) set('brief', { output: JSON.stringify({ ...decideLane(prev.ai, floor, JSON.parse(chk.output!).findings), floor }) });
+      const out = JSON.parse(hunt.output!);
+      const findings = hunt.key === 'relay' ? laneFindings(out) : out.findings;
+      if (prev.ai) set('brief', { output: JSON.stringify({ ...decideLane(prev.ai, floor, findings), floor }) });
     }
 
     // Throw the worktree away. --force because checks may leave scratch files behind.
