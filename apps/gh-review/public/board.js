@@ -4,6 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
+import { columnOrder, keepSelection, nearestTo } from './boardnav.js';
 import { relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
@@ -47,6 +48,8 @@ const state = {
   filter: '',
   expanded: new Set(),
   selected: sessionStorage.getItem('mineSelected'),
+  // Where the selection sat at the last redraw ({ col, i }), so a card that leaves hands it to its neighbour.
+  place: null,
   history: [],
   status: '',
   help: false,
@@ -86,24 +89,13 @@ function visible() {
   const cols = STAGES.map(([key, label, rule]) => {
     // Newest activity first; a card from a stack sits with the rest of its stack when three or more land here.
     const cards = open.filter((p) => stageOf(p).key === key).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const groups = new Map();
-    for (const p of cards) {
-      const s = stacks.get(p.url);
-      if (s) groups.set(s.id, [...(groups.get(s.id) ?? []), p]);
-    }
-    const ordered = [];
-    const placed = new Set();
-    for (const p of cards) {
-      if (placed.has(p.url)) continue;
-      const s = stacks.get(p.url);
-      const group = s && groups.get(s.id).length >= 3 ? groups.get(s.id).sort((a, b) => stacks.get(a.url).index - stacks.get(b.url).index) : [p];
-      if (group.length > 1) ordered.push({ ladder: s, rows: group });
-      for (const q of group) ordered.push(q), placed.add(q.url);
-    }
+    const ordered = columnOrder(cards, stacks);
+    // rows is the draw order, which is the order j and k walk; cards keeps the newest-first sort.
+    const rows = ordered.filter((it) => !it.ladder);
     const shown = state.expanded.has(key) ? cards.length : SHOW;
-    return { key, label, rule, cards, ordered, shown };
+    return { key, label, rule, cards, ordered, rows, shown };
   });
-  const all = cols.flatMap((c) => c.cards);
+  const all = cols.flatMap((c) => c.rows);
   return { cols, all, stacks, open };
 }
 
@@ -272,8 +264,12 @@ function renderHelp() {
 }
 
 function render() {
-  const v = visible();
-  if (!v.all.some((p) => p.url === state.selected)) state.selected = v.all[0]?.url ?? null;
+  let v = visible();
+  state.selected = keepSelection(v.cols, state.selected, state.place);
+  const at = where(v);
+  // A refresh can push the selected card below the fold; open the column so it stays in view.
+  if (at.found && at.i >= v.cols[at.c].shown) state.expanded.add(v.cols[at.c].key), (v = visible());
+  state.place = at.found ? { col: v.cols[at.c].key, i: at.i } : null;
   const open = state.prs.filter((p) => !isAside(p));
   $('#count').textContent = state.loading && !state.prs.length ? '–' : open.length;
   document.title = open.length ? `(${open.length}) Board` : 'Board';
@@ -355,19 +351,20 @@ async function pollRuns() {
 /** Where the selected card is: its column and index in it. */
 function where(v) {
   for (let c = 0; c < v.cols.length; c++) {
-    const i = v.cols[c].cards.findIndex((p) => p.url === state.selected);
-    if (i >= 0) return { c, i };
+    const i = v.cols[c].rows.findIndex((p) => p.url === state.selected);
+    if (i >= 0) return { c, i, found: true };
   }
-  return { c: 0, i: 0 };
+  return { c: 0, i: 0, found: false };
 }
 
 function moveRow(delta) {
   const v = visible();
   const { c, i } = where(v);
-  const cards = v.cols[c].cards;
-  const next = cards[Math.max(0, Math.min(cards.length - 1, i + delta))];
+  const rows = v.cols[c].rows;
+  const n = Math.max(0, Math.min(rows.length - 1, i + delta));
+  const next = rows[n];
   if (!next) return;
-  if (cards.indexOf(next) >= v.cols[c].shown) state.expanded.add(v.cols[c].key);
+  if (n >= v.cols[c].shown) state.expanded.add(v.cols[c].key);
   state.selected = next.url;
   render();
 }
@@ -375,11 +372,15 @@ function moveRow(delta) {
 function moveCol(delta) {
   const v = visible();
   const { c, i } = where(v);
-  // Skip empty columns, keeping about the same height.
+  // Skip empty columns and land on the card level with this one on screen; cards differ in height
+  // and an open card is taller, so the same index can sit far above or below.
+  const box = $('#board .card[aria-selected="true"]')?.getBoundingClientRect();
   for (let n = c + delta; n >= 0 && n < v.cols.length; n += delta) {
-    const cards = v.cols[n].cards;
-    if (!cards.length) continue;
-    state.selected = cards[Math.min(i, cards.length - 1, v.cols[n].shown - 1)].url;
+    const rows = v.cols[n].rows;
+    if (!rows.length) continue;
+    const drawn = [...document.querySelectorAll(`#board [data-col="${v.cols[n].key}"] .card[data-url]`)];
+    const k = box ? nearestTo((box.top + box.bottom) / 2, drawn.map((el) => [el.getBoundingClientRect().top, el.getBoundingClientRect().bottom])) : -1;
+    state.selected = k >= 0 ? drawn[k].dataset.url : rows[Math.min(i, rows.length - 1, v.cols[n].shown - 1)].url;
     return render();
   }
 }
