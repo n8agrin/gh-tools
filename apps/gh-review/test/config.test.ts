@@ -11,8 +11,9 @@ test('runs on the example until you have your own config', async () => {
   expect(configFile()).toBe(EXAMPLE);
   const c = await loadConfig();
   expect(c.checks.some((x) => x.key === 'brief')).toBe(true);
-  // Narration is the one optional check, so a plain run stays as it was.
-  expect(c.checks.filter((x) => x.optional).map((x) => x.key)).toEqual(['narrate']);
+  // Nothing is optional, and How this works and Narration are gone.
+  expect(c.checks.filter((x) => x.optional)).toEqual([]);
+  expect(c.checks.some((x) => x.key === 'explain' || x.key === 'narrate')).toBe(false);
 });
 
 test('reads your config from ~/.gh-review/config.json, actions included', async () => {

@@ -146,6 +146,21 @@ button.hidden-note:hover { color: var(--text); }
 .mcall .mword { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; line-height: 1.2; }
 .mcall .mword i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 .mcall .msub { font-size: 14px; color: var(--muted); }
+/* Risk, reviewers, your call: three cells in one bordered strip. */
+.verdict { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 4px; }
+.verdict .vcell { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; min-width: 0; }
+.verdict .vcell + .vcell { border-left: 1px solid var(--line); }
+.verdict .vword { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; line-height: 1.25; }
+.verdict .vword i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.verdict .msub { font-size: 13px; color: var(--muted); }
+@media (max-width: 700px) { .verdict { grid-template-columns: minmax(0, 1fr); } .verdict .vcell + .vcell { border-left: 0; border-top: 1px solid var(--line); } }
+/* Folded sections: one line until you open them. */
+.bfold { gap: 0; padding-bottom: 2px; }
+.bfold > summary { cursor: pointer; list-style: none; }
+.bfold > summary::-webkit-details-marker { display: none; }
+.bfold > summary h2::before { content: '▸'; display: inline-block; width: 1em; color: var(--muted); font-size: 13px; }
+.bfold[open] > summary h2::before { content: '▾'; }
+.bfold[open] > .sec-body { margin-top: 14px; }
 .mreason { margin: 0; font-size: 17px; line-height: 1.6; max-width: 68ch; color: var(--fg); text-wrap: pretty; }
 .mwhy { margin: 0; font-size: 16.5px; line-height: 1.65; max-width: 68ch; text-wrap: pretty; }
 .mfixes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 16.5px; line-height: 1.6; max-width: 68ch; }
@@ -691,6 +706,10 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 .fb .fa .btn { white-space: nowrap; }
 .fplace { font-size: 11.5px; color: var(--muted); text-align: right; max-width: 170px; }
 .k-finding, .k-fix { color: var(--amber); } .k-finding.red { color: var(--red); }
+.k-important { color: var(--red); } .k-nit { color: var(--amber); } .k-pre-existing { color: var(--muted); }
+.fwhy { margin-top: 4px; font-size: 13.5px; }
+.fwhy summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.fwhy p { margin: 6px 0 0; color: var(--muted); }
 .k-check { color: var(--k-check); } .k-test-gap { color: var(--k-untested); } .k-taste { color: var(--k-taste); }
 .fbfoot { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 12px; padding: 10px 0; background: var(--bg); border-top: 1px solid var(--line); font-size: 13px; }
 .fbacts { display: flex; gap: 8px; }
@@ -717,3 +736,5 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 #relaybar button.rl-pill:disabled { opacity: .5; cursor: default; }
 #relaybar .spin { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--amber); animation: rlspin .9s linear infinite; }
 @keyframes rlspin { to { transform: rotate(360deg); } }
+.fsrc { margin: 0; font-size: 13px; color: var(--muted); }
+.inote .nt b.k-important { color: var(--red); } .inote .nt b.k-nit { color: var(--amber); } .inote .nt b.k-pre-existing { color: var(--muted); }

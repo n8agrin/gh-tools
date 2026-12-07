@@ -7,8 +7,8 @@ const OUT = { clean: 'approved clean', commented: 'commented', changes: 'asked f
 const pct = (x) => `${Math.round(x * 100)}%`;
 const prPath = (url) => url.replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/, '/pr/$1/$2');
 
-const SOURCE = { check: 'Bug hunt', taste: 'Taste' };
-const CAT = { bug: 'Bugs', perf: 'Performance', api: 'API changes', security: 'Security', danger: 'Danger areas', duplicate: 'Duplicate code', simpler: 'Simpler code' };
+const SOURCE = { check: 'Bug hunt', taste: 'Taste', relay: 'relay review' };
+const CAT = { important: 'Important', nit: 'Nit', 'pre-existing': 'Pre-existing', bug: 'Bugs', perf: 'Performance', api: 'API changes', security: 'Security', danger: 'Danger areas', duplicate: 'Duplicate code', simpler: 'Simpler code' };
 
 // Each kind of note's hit rate from your Useful and Noise marks, so a lens that stays noisy can be cut.
 function findingsTable(rows) {

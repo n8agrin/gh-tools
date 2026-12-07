@@ -43,8 +43,16 @@ export interface Fix {
   where: string;
 }
 
+/** How much review the PR needs, on relay's scale: low is one light pass, medium one full review, high two. */
+export type Tier = 'low' | 'medium' | 'high';
+export const TIERS: Tier[] = ['low', 'medium', 'high'];
+
 export interface Brief {
   lane: Lane;
+  /** Missing on runs from before the brief rated one. */
+  tier?: Tier;
+  /** The one thing in the diff that sets the tier. */
+  tier_why?: string;
   /** What changes for a user or caller, in one line. */
   intent: string;
   kind: string;
@@ -78,8 +86,10 @@ const strs = (x: unknown) => arr(x).map(str).filter(Boolean);
 export function readBrief(ai: any): Brief {
   const lane: Lane = RANK[ai?.lane as Lane] === undefined ? 'answer' : ai.lane;
   const reason = (r: any): Reason => ({ why: str(r?.why), quote: str(r?.quote), where: str(r?.where) });
+  const tier: Tier | undefined = TIERS.includes(ai?.tier) ? ai.tier : ai?.tier === undefined ? undefined : 'medium';
   return {
     lane,
+    ...(tier ? { tier, tier_why: str(ai?.tier_why) } : {}),
     intent: str(ai?.intent),
     kind: str(ai?.kind),
     behavior_change: str(ai?.behavior_change),
@@ -118,7 +128,9 @@ export function evidenceRules(b: Brief): Brief {
 }
 
 /** A changed file on a red path from your config always puts at least one question in front of you. */
-export function pathRaise(b: Brief, floor: { file: string; why: string }[]): Brief {
+export function pathRaise(b0: Brief, floor: { file: string; why: string }[]): Brief {
+  // A red path is never low risk, as relay's always_human paths aren't.
+  const b = floor.length && b0.tier === 'low' ? { ...b0, tier: 'medium' as Tier, tier_why: `Changes ${floor[0].why}, which your config marks red.` } : b0;
   if (!floor.length || RANK[b.lane] >= RANK.answer) return b;
   const whys = [...new Set(floor.map((f) => f.why))];
   const out = move(b, 'answer', `changes ${whys.slice(0, 2).join(' and ')}, which your config marks red`);
@@ -132,8 +144,8 @@ export function findingsRaise(b: Brief, findings: any[]): Brief {
   if (!red.length) return b;
   const fixes = [...b.fixes, ...red.filter((f) => !b.fixes.some((x) => x.where.startsWith(f.file))).map((f) => ({ fix: str(f.note), where: `${f.file}:${String(f.lines).split('-')[0]}` }))].slice(0, 6);
   if (RANK[b.lane] >= RANK.answer) return { ...b, fixes };
-  const out = move(b, 'answer', `Check found ${red.length === 1 ? 'a problem' : `${red.length} problems`} that would break users`);
-  const decisions = out.decisions.length ? out.decisions : red.slice(0, 3).map((f) => ({ question: `Does this need fixing before it merges: ${str(f.note).replace(/\.$/, '')}?`, stake: str(f.scenario), why_you: 'Check flagged it; you decide whether it blocks.', where: `${f.file}:${String(f.lines).split('-')[0]}` }));
+  const out = move(b, 'answer', `The bug hunt found ${red.length === 1 ? 'a problem' : `${red.length} problems`} that would break users`);
+  const decisions = out.decisions.length ? out.decisions : red.slice(0, 3).map((f) => ({ question: `Does this need fixing before it merges: ${str(f.note).replace(/\.$/, '')}?`, stake: str(f.scenario), why_you: 'The bug hunt flagged it; you decide whether it blocks.', where: `${f.file}:${String(f.lines).split('-')[0]}` }));
   return { ...out, decisions, fixes };
 }
 

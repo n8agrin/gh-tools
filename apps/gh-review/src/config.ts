@@ -6,6 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import type { Action } from './actions';
 import type { Auto } from './auto';
 import type { RelayAuto } from './relay';
+import { relayReviewCheck } from './relayreview';
 import { HOME } from './db';
 import type { RedPath } from './signal';
 
@@ -75,6 +76,8 @@ export interface Relay {
   command?: string[];
   /** Start relay by itself on each PR of yours opened after this is turned on, once per PR, like {"repos": ["owner/repo"]}. Off without it. */
   auto?: RelayAuto;
+  /** Set to false to keep Check and Taste as the bug hunt on other people's PRs instead of relay's read-only reviewer. */
+  review?: boolean;
 }
 
 export interface Config {
@@ -125,10 +128,26 @@ export function upgradeChecks(checks: Check[]): Check[] {
   return [...rest.slice(0, at), BRIEF, ...rest.slice(at)];
 }
 
+// How this works and Narration retold what the file summaries already say, so no run makes them any more.
+const RETIRED = new Set(['explain', 'narrate']);
+// relay's reviewer is the bug hunt, with a refuter behind every finding. Taste asks a different question, so it stays.
+const REPLACED_BY_RELAY = new Set(['check']);
+
+/** With relay in your config, its read-only reviewer takes the place of Check, where Check was. */
+export function relayChecks(checks: Check[], relay?: Relay): Check[] {
+  const kept = checks.filter((c) => !RETIRED.has(c.key));
+  if (!relay || relay.review === false) return kept;
+  if (kept.some((c) => c.key === 'relay')) return kept.filter((c) => !REPLACED_BY_RELAY.has(c.key));
+  const at = kept.findIndex((c) => REPLACED_BY_RELAY.has(c.key));
+  const rest = kept.filter((c) => !REPLACED_BY_RELAY.has(c.key));
+  const i = at === -1 ? rest.length : at;
+  return [...rest.slice(0, i), relayReviewCheck(relay), ...rest.slice(i)];
+}
+
 /** Read on every call, so edits to the file apply without a restart. */
 export async function loadConfig(): Promise<Config> {
   const c: Config = await Bun.file(configFile()).json();
-  return { ...c, checks: upgradeChecks(c.checks ?? []) };
+  return { ...c, checks: relayChecks(upgradeChecks(c.checks ?? []), c.relay) };
 }
 
 /** What the pages need from your config. */
