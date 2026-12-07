@@ -696,6 +696,8 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 .fgh h3 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .fb { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
 .fb.added { opacity: 0.62; }
+a.nadd { color: var(--muted); text-decoration: none; }
+a.nadd:hover { color: var(--fg); }
 .fb .fk { justify-self: start; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 4px; white-space: nowrap; background: var(--panel); }
 .fb .fx p { margin: 0; overflow-wrap: anywhere; }
 .fb .fx p.why { color: var(--muted); margin-top: 4px; }
