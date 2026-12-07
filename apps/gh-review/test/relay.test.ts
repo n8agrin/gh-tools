@@ -35,7 +35,7 @@ test("relay's progress lines say which stage it's on and how it ended", async ()
   const plan = line({ kind: 'plan', stages: ['loop', 'security', 'e2e', 'describe', 'status'] });
   expect(summarizeProgress('')).toBeNull();
   const going = [plan, line({ kind: 'start', stage: 'loop' }), line({ kind: 'end', stage: 'loop' }), line({ kind: 'start', stage: 'security' })].join('\n');
-  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], outcomes: {}, current: 'security' });
+  expect(summarizeProgress(going)).toEqual({ stages: ['loop', 'security', 'e2e', 'describe', 'status'], finished: ['loop'], outcomes: {}, heads: {}, current: 'security' });
   // A half-written last line, a kind it doesn't know and a newer version are skipped.
   expect(summarizeProgress(`${going}\n${line({ kind: 'later' })}\n${JSON.stringify({ v: 2, kind: 'done' })}\n{"v":1,"ki`)?.current).toBe('security');
   const failed = [going, line({ kind: 'end', stage: 'security', error: 'boom' }), line({ kind: 'fail', error: 'security: boom' })].join('\n');
@@ -60,14 +60,29 @@ test('relay runs get their progress file through $RELAY_PROGRESS', async () => {
   } finally {
     rmSync(file);
   }
-  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [], outcomes: {} });
+  expect(await relayProgress(run())).toEqual({ stages: ['loop'], finished: [], outcomes: {}, heads: {} });
 });
 
 test('each stage keeps how it came out, so an e2e that never booted shows as an error', async () => {
   const { summarizeProgress } = await import('../src/relay');
   const line = (o: object) => JSON.stringify({ v: 1, ...o });
-  const text = [line({ kind: 'plan', stages: ['loop', 'e2e'] }), line({ kind: 'end', stage: 'loop', status: 'clean' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })].join('\n');
-  expect(summarizeProgress(text)).toMatchObject({ finished: ['loop', 'e2e'], outcomes: { loop: 'clean', e2e: 'error' }, end: 'done' });
+  const text = [line({ kind: 'plan', stages: ['loop', 'e2e'] }), line({ kind: 'end', stage: 'loop', status: 'clean', head: 'h2' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })].join('\n');
+  expect(summarizeProgress(text)).toMatchObject({ finished: ['loop', 'e2e'], outcomes: { loop: 'clean', e2e: 'error' }, heads: { loop: 'h2' }, end: 'done' });
+});
+
+test('the PR page shows a stage done at an older commit as out of date, and says the head moved', async () => {
+  const { relayBar } = await import('../public/relay.js');
+  const progress = { stages: ['loop', 'status'], finished: ['loop', 'status'], outcomes: { loop: 'clean', status: 'findings' }, heads: { loop: 'e9c10d2aaaa', status: '52b8541bbbb' }, end: 'done' };
+  const run = { label: 'relay status', status: 'done', startedAt: '2026-12-04T01:29:00Z', progress };
+  const moved = relayBar({ ...run, prHead: '52b8541bbbb' });
+  expect(moved).toContain('rl-pill done old');
+  expect(moved).toContain('clean at e9c10d2, not the head 52b8541');
+  expect(moved).toContain('Head moved to 52b8541');
+  expect(moved).not.toContain('warn old');
+  // At the head, nothing is out of date.
+  const current = relayBar({ ...run, prHead: 'e9c10d2aaaa', progress: { ...progress, heads: { loop: 'e9c10d2aaaa', status: 'e9c10d2aaaa' } } });
+  expect(current).not.toContain(' old');
+  expect(current).toContain('Done');
 });
 
 test('one stage reruns through $RELAY_ONLY, and a whole run clears it', async () => {
@@ -122,7 +137,7 @@ test('one stage run again keeps the rest of the run it follows', async () => {
   const line = (o: object) => JSON.stringify({ v: 1, ...o });
   const full = [line({ kind: 'plan', stages: ['loop', 'e2e', 'status'] }), line({ kind: 'end', stage: 'loop', status: 'findings' }), line({ kind: 'end', stage: 'e2e', status: 'error' }), line({ kind: 'done' })];
   const again = [line({ kind: 'plan', stages: ['e2e'] }), line({ kind: 'start', stage: 'e2e' })];
-  expect(summarizeProgress([...full, ...again].join('\n'))).toEqual({ stages: ['loop', 'e2e', 'status'], finished: ['loop'], outcomes: { loop: 'findings' }, current: 'e2e', only: 'e2e' });
+  expect(summarizeProgress([...full, ...again].join('\n'))).toEqual({ stages: ['loop', 'e2e', 'status'], finished: ['loop'], outcomes: { loop: 'findings' }, heads: {}, current: 'e2e', only: 'e2e' });
   const done = [...full, ...again, line({ kind: 'end', stage: 'e2e', status: 'clean' }), line({ kind: 'stop', why: 'ran e2e only' })];
   expect(summarizeProgress(done.join('\n'))).toMatchObject({ outcomes: { loop: 'findings', e2e: 'clean' }, end: 'stop', why: 'ran e2e only' });
 });

@@ -731,6 +731,7 @@ body.resizing #page, body.resizing #chat-log { pointer-events: none; }
 #relaybar .rl-pill.fail { color: var(--red); border-color: var(--red); }
 #relaybar .rl-pill.warn { color: var(--amber); border-color: var(--amber); }
 #relaybar .rl-pill.skip { border-style: dashed; }
+#relaybar .rl-pill.old { color: var(--muted); border-color: var(--muted); border-style: dashed; }
 #relaybar button.rl-pill { font: inherit; background: none; cursor: pointer; }
 #relaybar button.rl-pill:hover { background: var(--line); }
 #relaybar button.rl-pill:disabled { opacity: .5; cursor: default; }

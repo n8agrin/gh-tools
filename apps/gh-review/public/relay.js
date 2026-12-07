@@ -14,6 +14,7 @@ export function relayStep(run) {
   return i < 0 ? name(p.current) : `${name(p.current)} ${i + 1}/${p.stages.length}`;
 }
 
+const short = (sha) => String(sha ?? '').slice(0, 7);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // How a stage came out, from the receipt it left: clean is green, findings or stuck yellow, error red.
@@ -32,6 +33,8 @@ export function relayBar(run) {
   if (!p) return `${head}${going ? '' : `<span class="rl-note">${esc(run.tail ?? '')}</span>`}`;
   // A relay that reports each stage's outcome also has `relay run --only`; an older one would run everything.
   const rerun = !going && p.stages.length > 0;
+  // A finished stage whose outcome is at a commit the PR has moved past (relay names it; older relays don't).
+  const old = (s) => !!(p.finished.includes(s) && p.heads?.[s] && run.prHead && p.heads[s] !== run.prHead);
   const pills = p.stages
     .map((s) => {
       const outcome = p.outcomes?.[s];
@@ -39,11 +42,16 @@ export function relayBar(run) {
       const st = p.failedStage === s ? 'fail' : p.finished.includes(s) ? OUTCOME[outcome] ?? 'done' : p.current === s ? (going ? 'now' : 'fail') : 'todo';
       const mark = { fail: '✕', warn: '!', done: '✓', skip: '–', now: '<i class="spin"></i>', todo: '' }[st];
       const said = st === 'fail' && !outcome ? 'failed' : OUTCOME_WORD[outcome] ?? (st === 'done' ? 'finished' : st === 'now' ? 'running' : 'not run yet');
-      const tip = `${name(s)}: ${said}${rerun ? ` · click to run ${name(s)} again` : ''}`;
+      const at = old(s) ? ` at ${short(p.heads[s])}, not the head ${short(run.prHead)}` : '';
+      const tip = `${name(s)}: ${said}${at}${rerun ? ` · click to run ${name(s)} again` : ''}`;
       const inner = `${mark}${esc(name(s))}`;
-      return !rerun ? `<span class="rl-pill ${st}" title="${esc(tip)}">${inner}</span>` : `<button type="button" class="rl-pill ${st}" data-rerun="${esc(s)}" title="${esc(tip)}">${inner}</button>`;
+      const cls = `rl-pill ${st}${at ? ' old' : ''}`;
+      return !rerun ? `<span class="${cls}" title="${esc(tip)}">${inner}</span>` : `<button type="button" class="${cls}" data-rerun="${esc(s)}" title="${esc(tip)}">${inner}</button>`;
     })
     .join('<span class="rl-sep">›</span>');
-  const end = p.end === 'stop' ? `Stopped: ${p.why ?? ''}` : p.end === 'fail' ? `Failed: ${p.error ?? ''}` : p.end === 'done' ? 'Done' : !going && run.status === 'failed' ? `Ended: ${(run.tail ?? '').split('\n').pop()}` : '';
+  // Status reads the other stages' receipts at the head, so once the head moves it can't go green
+  // until they run again there.
+  const moved = !going && p.stages.some(old) ? `Head moved to ${short(run.prHead)}: run the out-of-date stages, or relay again` : '';
+  const end = moved || (p.end === 'stop' ? `Stopped: ${p.why ?? ''}` : p.end === 'fail' ? `Failed: ${p.error ?? ''}` : p.end === 'done' ? 'Done' : !going && run.status === 'failed' ? `Ended: ${(run.tail ?? '').split('\n').pop()}` : '');
   return `${head}<span class="rl-pills">${pills}</span>${end ? `<span class="rl-note" title="${esc(end)}">${esc(end)}</span>` : ''}`;
 }
