@@ -567,7 +567,7 @@ function sidebar(m) {
     .sort((a, b) => m.order.indexOf(a.path) - m.order.indexOf(b.path) || a.line - b.line)
     .map((c) => `<button class="cj" type="button" data-jump="${c.id}" title="${esc(c.text)}"><span class="cf">${esc(shortName(c.path))}:${c.line}</span><span class="cx">${esc(firstLine(c.text))}</span></button>`)
     .join('');
-  html += `</nav><div class="subbox">${list ? `<div class="clist">${list}</div>` : ''}<span class="sbt"><span>${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${n ? '<span class="faint">not posted yet</span>' : ''}</span><button class="btn ${n ? 'primary' : ''}" type="button" id="open-submit">Submit review<kbd>⇧S</kbd></button></div>`;
+  html += `</nav><div class="subbox">${list ? `<div class="clist">${list}</div>` : ''}<span class="sbt"><span>${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${n ? '<span class="faint">not posted yet</span>' : ''}</span>${state.cur === 'submit' ? `<button class="btn primary" type="button" id="side-submit" ${state.submitting ? 'disabled' : ''}>${state.submitting ? 'Posting…' : esc(submitLabel())}<kbd>⌘⏎</kbd></button>` : `<button class="btn ${n ? 'primary' : ''}" type="button" id="open-submit">Submit review<kbd>⇧S</kbd></button>`}</div>`;
   return html;
 }
 
@@ -1493,22 +1493,41 @@ function openSubmit() {
 }
 
 const VERDICTS = [['COMMENT', 'Comment'], ['APPROVE', 'Approve'], ['REQUEST_CHANGES', 'Request changes']];
+const submitLabel = () => ({ COMMENT: 'Submit comments', APPROVE: 'Approve', REQUEST_CHANGES: 'Request changes' })[state.verdict];
+// A pending comment GitHub already has word for word, from a review you sent before.
+const alreadyPosted = (c) => (state.gh?.lines ?? []).find((g) => (!me() || g.user === me()) && g.path === c.path && g.body.trim() === c.text.trim());
+
+// One line that says what pressing the button sends.
+function sendsLine() {
+  const what = [state.comments.length && plural(state.comments.length, 'line comment'), state.summary.trim() && 'your summary'].filter(Boolean).join(' and ');
+  const kind = VERDICTS.find(([k]) => k === state.verdict)[1].toLowerCase();
+  if (what) return `Sends ${what} to #${number} as one ${kind} review. Nothing goes until you press ${submitLabel()}.`;
+  return state.verdict === 'APPROVE' ? `Approves #${number} with no comments when you press Approve.` : 'Nothing to send yet: write a summary or add a line comment.';
+}
 
 function submitView() {
   const n = state.comments.length;
   // GitHub doesn't let you approve or request changes on your own PR.
   if (state.pr.mine) state.verdict = 'COMMENT';
-  const verdicts = VERDICTS.filter(([k]) => !state.pr.mine || k === 'COMMENT').map(([k, label]) => `<button type="button" data-verdict="${k}" class="${state.verdict === k ? 'on' : ''}">${label}</button>`).join('');
+  const verdicts = state.pr.mine
+    ? '<span class="why">It\'s your PR, so GitHub takes comments only, not an approval.</span>'
+    : `<span class="seg3 verdicts">${VERDICTS.map(([k, label]) => `<button type="button" data-verdict="${k}" class="${state.verdict === k ? 'on' : ''}">${label}</button>`).join('')}</span>`;
   const files = [...new Set(state.comments.map((c) => c.path))];
+  // The AI marker shows as a tag here; the text that posts still opens with it.
+  const shown = (text) => {
+    const m = text.match(/^\*\*\[(AI finding[^\]]*)\]\*\*\s*/);
+    return `${m ? `<span class="aitag">${esc(m[1])}</span>` : ''}${esc(m ? text.slice(m[0].length) : text)}`;
+  };
+  const dup = state.comments.filter(alreadyPosted).length;
   const groups = files
-    .map((p) => `<div class="pg"><a href="#" class="pgn" data-open="${esc(p)}">${esc(shortName(p))}</a>${state.comments.filter((c) => c.path === p).sort((a, b) => a.line - b.line).map((c) => `<div class="pc"><span class="pl">${c.side === 'LEFT' ? 'old ' : ''}line ${c.line}</span><span class="pt2">${esc(c.text)}</span><button class="link" type="button" data-del="${c.id}">Delete</button></div>`).join('')}</div>`)
+    .map((p) => `<div class="pg"><a href="#" class="pgn" data-open="${esc(p)}">${esc(shortName(p))}</a>${state.comments.filter((c) => c.path === p).sort((a, b) => a.line - b.line).map((c) => `<div class="pc${alreadyPosted(c) ? ' dup' : ''}"><span class="pl">${c.side === 'LEFT' ? 'old ' : ''}line ${c.line}</span><span class="pt2">${alreadyPosted(c) ? '<span class="flag">Already posted on GitHub. Delete it, or it posts twice.</span>\n' : ''}${shown(c.text)}</span><span class="pca"><button class="link" type="button" data-edit="${c.id}">Edit</button><button class="link" type="button" data-del="${c.id}">Delete</button></span></div>`).join('')}</div>`)
     .join('');
-  const label = { COMMENT: 'Submit comments', APPROVE: 'Approve', REQUEST_CHANGES: 'Request changes' }[state.verdict];
+  const label = submitLabel();
   const moved = n && state.comments.some((c) => c.sha && c.sha !== state.pr.headSha) ? `<p class="flag">Some comments were written on an older version of this PR. GitHub may reject lines that moved.</p>` : '';
-  return `<div class="submit"><div class="head"><h1>Submit review</h1><span class="why">Posts to GitHub as one review on #${number}. Nothing is sent until you press ${esc(label)}.</span></div>
-    <span class="seg3 verdicts">${verdicts}</span>
+  return `<div class="submit"><div class="head"><h1>Submit review</h1><span class="why" id="sends">${esc(sendsLine())}</span>${state.pr.mine ? verdicts : ''}</div>
+    ${state.pr.mine ? '' : verdicts}
     <textarea id="summary" rows="4" placeholder="Summary for the author${state.verdict === 'REQUEST_CHANGES' ? ' (needed to request changes)' : ' (optional)'}">${esc(state.summary)}</textarea>
-    <div class="plist"><span class="kicker">${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${groups || '<p class="why">No line comments yet. Click + next to any diff line to add one.</p>'}</div>
+    <div class="plist"><span class="kicker">${n ? plural(n, 'line comment') : 'No line comments'}${dup ? ` · ${dup} already posted` : ''}</span>${groups || '<p class="why">No line comments yet. Click + next to any diff line to add one.</p>'}</div>
     ${moved}${state.submitError ? `<p class="flag">${esc(state.submitError)}</p>` : ''}
     <span class="sacts"><button class="btn primary" type="button" id="submit-review" ${state.submitting ? 'disabled' : ''}>${state.submitting ? 'Posting…' : esc(label)}<kbd>⌘⏎</kbd></button><button class="btn" type="button" id="sub-back">Keep reviewing</button></span></div>`;
 }
@@ -2170,6 +2189,7 @@ drawFont();
 $('#side').addEventListener('click', (e) => {
   if (e.target.id === 'show-routine') return (state.showRoutine = true), render();
   if (e.target.closest('#open-submit, [data-open-submit]')) return openSubmit();
+  if (e.target.closest('#side-submit')) return submitReview();
   const jump = e.target.closest('[data-jump]');
   if (jump) return jumpToComment(Number(jump.dataset.jump));
   const box = e.target.closest('[data-tick]');
@@ -2254,7 +2274,10 @@ $('#page').addEventListener('click', (e) => {
   const edit = e.target.closest('[data-edit]');
   if (edit) {
     const c = state.comments.find((x) => x.id === Number(edit.dataset.edit));
-    return c && openDraft(c.path, c.side, c.line, c.code, c.text, c.id);
+    if (!c) return;
+    // From the submit step, the box opens on the comment's own line in its file.
+    if (state.cur !== c.path) (state.cur = c.path), loadDiff();
+    return openDraft(c.path, c.side, c.line, c.code, c.text, c.id);
   }
   const verdict = e.target.closest('[data-verdict]');
   if (verdict) return (state.verdict = verdict.dataset.verdict), (state.submitError = null), render();
@@ -2310,7 +2333,7 @@ $('#page').addEventListener('mouseover', (e) => {
 
 $('#page').addEventListener('input', (e) => {
   if (e.target.id === 'draft' && state.draft) state.draft.text = e.target.value;
-  if (e.target.id === 'summary') setSummary(e.target.value);
+  if (e.target.id === 'summary') (setSummary(e.target.value), $('#sends') && ($('#sends').textContent = sendsLine()));
   if (e.target.id === 'fu-title' && state.fu) state.fu.title = e.target.value;
   if (e.target.id === 'fu-body' && state.fu) state.fu.body = e.target.value;
 });
