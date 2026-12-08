@@ -529,7 +529,7 @@ function sidebar(m) {
   html += `<section class="prog"><div class="top"><span><span class="big">${done}</span><span class="of">of ${reading.length} reviewed</span></span><span class="left">${left ? `~${left} min left` : 'nothing left'}</span></div>`;
   html += `<span class="pbar">${reading.map((f) => `<i class="${R.has(f.file) ? 'on' : ''}"></i>`).join('')}</span>`;
   const lane = doneOutput(m.steps, 'brief');
-  const a = !!relayOf(m.steps) || !!m.steps.relay;
+  const a = designA();
   if (lane && LANE[lane.lane] && !a) html += `<span class="risk c-${LANE_TONE[lane.lane]}"><i class="dot"></i><b>${esc(LANE[lane.lane])}</b><span class="rs" title="${esc(lane.intent)}">${lane.lane === 'answer' ? esc(plural(lane.decisions.length, 'question')) : esc(lane.kind || lane.intent)}</span></span>`;
   const mc = doneOutput(m.steps, 'merge');
   if (mc && CALL[mc.call]) html += `<span class="risk c-${CALL_TONE[mc.call]}"><i class="dot"></i><b>${esc(CALL[mc.call])}</b><span class="rs" title="${esc(mc.reason)}">${esc(mc.reason)}</span></span>`;
@@ -975,15 +975,19 @@ function sameIssue(items) {
 const fbHide = () => !!localStorage.getItem('fbHide');
 
 // Design A's findings: one list of cards, each with its kind as a filled badge and Add to review on the right.
-const FA_SRC = { important: 'survived the refuter', nit: 'survived the refuter', 'pre-existing': 'was here before this PR', fix: 'from the brief', check: 'the refuter kept it', 'test-gap': 'no test covers it', taste: 'a question for the author' };
-const FA_WORD = { important: ['Important', 'Important'], nit: ['Nit', 'Nits'], 'pre-existing': ['Pre-existing', 'Pre-existing'], fix: ['Fix', 'Fixes'], check: ['Verify', 'Verify'], 'test-gap': ['Untested', 'Untested'], taste: ['Taste', 'Taste'] };
+const FA_SRC = { finding: 'checked by the skeptic', important: 'survived the refuter', nit: 'survived the refuter', 'pre-existing': 'was here before this PR', fix: 'from the brief', check: 'the refuter kept it', 'test-gap': 'no test covers it', taste: 'a question for the author' };
+const FA_WORD = { finding: ['Bug', 'Bugs'], important: ['Important', 'Important'], nit: ['Nit', 'Nits'], 'pre-existing': ['Pre-existing', 'Pre-existing'], fix: ['Fix', 'Fixes'], check: ['Verify', 'Verify'], 'test-gap': ['Untested', 'Untested'], taste: ['Taste', 'Taste'] };
+// Design A is the page for every config with the brief; only an old config without it keeps the old page.
+const designA = () => !!state.checks?.some((c) => c.key === 'brief');
 // A brief fix on the same spot as one of relay's findings is the same issue, so it shows once, on the finding.
 const twinFixes = (notes) => new Map(notes.filter(isSev).map((x) => [x, notes.find((f) => f.kind === 'fix' && f.file === x.file && Math.abs(lineOf(f) - lineOf(x)) <= 3)]).filter(([, f]) => f));
-function findingsA(m, steps, rv, items, pending) {
+function findingsA(m, steps, rv, items, pending, h) {
   const hide = fbHide();
   const sha = m.r?.headSha;
   const twin = twinFixes(items);
   const merged = new Set(twin.values());
+  // Runs from before the refuter have no dropped list, so their Verify and Untested notes weren't checked.
+  const refuted = !!doneOutput(steps, 'guide')?.dropped;
   const row = (x) => {
     if (merged.has(x)) return '';
     const i = items.indexOf(x);
@@ -1002,23 +1006,29 @@ function findingsA(m, steps, rv, items, pending) {
     const place = sent || done || summed ? '' : l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}</span>` : state.diff && !l ? '<span class="fplace">Not in the diff, goes in the summary</span>' : '';
     const word = x.kind === 'taste' && LENS[x.lens] ? `Taste · ${LENS[x.lens]}` : FB_CHIP[x.kind];
     const why = !x.scenario ? (x.why ? `<p class="why">${t(x.why)}</p>` : '') : isSev(x) ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p>${x.instances?.length ? `<p>Also at ${x.instances.map((w) => whereLink(w, sha)).join(', ')}</p>` : ''}</details>` : `<p class="why">${t(x.scenario)}</p>`;
-    const meta = [whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, sha), esc(FA_SRC[x.kind] ?? ''), twin.has(x) && "the brief's fix too", x.art ? artLink(x.art) : ''].filter(Boolean).join(' · ');
+    const meta = [whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, sha), esc(refuted || !['check', 'test-gap'].includes(x.kind) ? FA_SRC[x.kind] ?? '' : 'from the reading guide'), twin.has(x) && "the brief's fix too", x.art ? artLink(x.art) : ''].filter(Boolean).join(' · ');
     return `<div class="arow${sent || done || summed ? ' added' : ''}"><span class="badge b-${x.kind}">${esc(word)}</span><div class="fx"><p>${t(x.note)}</p><span class="fl">${meta}${rateBtns(x)}</span>${why}${x.kind === 'taste' ? exampleHtml(x.example, x.file) : ''}</div><span class="fa">${btn}${place}</span></div>`;
   };
   const n = (k) => items.filter((x) => x.kind === k && !merged.has(x)).length;
   const counts = Object.keys(FA_WORD).filter(n).map((k) => `<span class="cnt b-${k}">${n(k)} ${FA_WORD[k][n(k) === 1 ? 0 : 1]}</span>`).join('');
-  const src = rv ? `relay review, read-only · hunter, then refuter${rv.costUsd ? ` · $${rv.costUsd.toFixed(2)}` : ''}` : '';
+  const src = rv ? `relay review, read-only · hunter, then refuter${rv.costUsd ? ` · $${rv.costUsd.toFixed(2)}` : ''}` : h ? 'bug hunt, then a skeptic' : '';
   let body = '';
+  // A run from before relay, or without it, has the bug hunt's own call on merging.
+  if (h) body += `<p class="alead-sm"><span class="c-${HUNT[h.verdict][1]}"><b>${esc(HUNT[h.verdict][0])}.</b></span> ${t(h.verdict_why)}${h.verdict_moved ? ` <span class="faint">Was dangerous; came down because ${esc(h.verdict_moved)}.</span>` : ''}</p>`;
   if (rv?.skipped) body += `<p class="mwhy"><b>relay review skipped:</b> ${t(rv.skipped)}</p>`;
   if (pending) body += pending;
   const rows = items.map(row).join('');
   if (rows) body += `<div class="alist">${rows}</div>`;
   else if (items.length) body += `<p class="faint">Everything here is in your review or posted.</p>`;
   else if (rv && !rv.skipped) body += `<p class="anone"><b>No findings.</b> relay review read the changed files and nothing survived the refuter.</p>`;
+  else if (!pending) body += `<p class="anone"><b>No findings.</b> Nothing to send the author.</p>`;
   // What got left out, one click away so a wrong drop is easy to spot.
   const gone = doneOutput(steps, 'guide')?.dropped ?? [];
   const out = [];
   if (gone.length) out.push(`<details class="fwhy aleft"><summary>Left out: the refuter dropped ${plural(gone.length, 'Verify or Untested note')}</summary>${gone.map((x) => `<p>${t(x.note)} ${whereLink(`${x.file}:${x.lines}`, sha)} <span class="faint">${t(x.reason)}</span></p>`).join('')}</details>`);
+  if (h?.already_said?.length) out.push(`<details class="fwhy aleft"><summary>Left out: ${plural(h.already_said.length, 'note')} already raised on the PR</summary>${h.already_said.map((x) => `<p>${t(x)}</p>`).join('')}</details>`);
+  if (h?.dropped?.length) out.push(`<details class="fwhy aleft"><summary>Left out: the skeptic dropped ${plural(h.dropped.length, 'note')}</summary>${h.dropped.map((x) => `<p>${t(x.note)} <span class="faint">${esc(shortName(x.file))}:${esc(String(x.lines).split('-')[0])} · ${t(x.reason)}</span></p>`).join('')}</details>`);
+  if (h?.verify_error) out.push(`<p class="faint">The skeptic didn't run: ${esc(h.verify_error)}</p>`);
   const added = items.filter(inEither).length;
   if (items.length) out.push(`<label class="fhide"><input type="checkbox" id="fb-hide" ${hide ? 'checked' : ''}>Hide added and posted${added ? ` (${added})` : ''}</label>`);
   if (out.length) body += `<div class="afoot">${out.join('')}</div>`;
@@ -1032,7 +1042,7 @@ function feedbackSection(m, steps) {
   const pending = !h && !rv && (pendingBody(steps.relay) || pendingBody(steps.check));
   if (!items.length && !h && !rv && !pending) return '';
   // With relay in the run, design A: one card list, most serious first.
-  if (rv || steps.relay) return findingsA(m, steps, rv, items, pending);
+  if (designA()) return findingsA(m, steps, rv, items, pending, h);
   const added = items.filter(inEither).length;
   const sent = items.filter(posted).length;
   const tally = [added - sent && `${added - sent} in your review`, sent && `${sent} posted`].filter(Boolean).join(' · ');
@@ -1106,9 +1116,7 @@ function brief(m) {
   const { r, steps } = m;
   const ex = doneOutput(steps, 'explain');
   const bf = doneOutput(steps, 'brief');
-  // Design A is the page for a run relay reviewed, and for a PR with no run yet when relay is in the config.
-  const relayed = !!relayOf(steps) || !!steps.relay;
-  const a = relayed || (!r && !!state.checks?.some((c) => c.key === 'relay'));
+  const a = designA();
   const kicker = a ? `<span class="aref mono">${esc(name)}#${esc(String(number))}</span>` : '<span class="kicker">Read first · about 2 min</span>';
   let html = `<div class="brief${a ? ' a' : ''}"><div class="head">${kicker}<h1>${esc(pr.title)}</h1>${headMeta()}${ex && !bf ? `<p class="purpose">${t(ex.one_liner)}</p>` : ''}</div>`;
 
@@ -1185,8 +1193,7 @@ function brief(m) {
   // A run without relay keeps the old order, so a config that hasn't moved still reads the same.
   const none = !r && !liveRun() ? (a ? `<div class="astate"><p><b>No review yet.</b> The brief, file plan and findings take a few minutes. Files show in diff order until then.</p><button class="btn" type="button" id="run">Run review<kbd>⇧R</kbd></button></div>` : `<p class="riskwhy">No review yet. <button class="link" type="button" id="run">Run review</button> (⇧R) to get the brief and the findings.</p>`) : '';
   if (legacy) html += plan + listenSection(m) + help + claimsSection(bf, r) + shapeSection(bf) + hunt + convo + desc + how + taste;
-  else if (a || !r) html += none + hunt + (a ? '<div class="areceipts">' : '') + claimsSection(bf, r, true) + (talk ? foldSection('conversation', 'Conversation', 'From GitHub, read only', talk) : '') + foldSection('description', 'Description', pr.body.trim() ? 'as the author wrote it' : 'None', `<div class="desc2">${written}${gaps}</div>`, false) + (a ? '</div>' : '');
-  else html += hunt + claimsSection(bf, r) + shapeSection(bf) + taste + plan + convo + how + desc + listenSection(m);
+  else html += none + hunt + '<div class="areceipts">' + claimsSection(bf, r, true) + (talk ? foldSection('conversation', 'Conversation', 'From GitHub, read only', talk) : '') + foldSection('description', 'Description', pr.body.trim() ? 'as the author wrote it' : 'None', `<div class="desc2">${written}${gaps}</div>`, false) + '</div>';
   for (const s of r?.steps ?? []) if (!SHOWN.includes(s.key)) html += bsec(s.key, s.label, `<div class="other">${hasFindings(s.key) && s.status === 'done' && pr.mine ? findingsPick(r, s) : ''}${stepBody(s)}</div>`);
 
   const read = state.reviewed.has('brief');
