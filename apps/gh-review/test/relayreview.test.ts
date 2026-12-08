@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { laneFindings, parseRelayReview, relayReviewCheck } from '../src/relayreview';
 import { relayChecks, type Check } from '../src/config';
+import { lastLine, run, STOPPED, stoppedOutput } from '../src/review';
 
 const receipt = {
   v: 1, stage: 'review', backend: 'bughunt', head_sha: 'abc123', status: 'findings', cost_usd: 0.65,
@@ -51,4 +52,21 @@ test('with relay in the config its reviewer takes Check\'s place and Taste stays
   const own = relayChecks([...checks, { key: 'relay', label: 'Mine', command: ['x'] }], {});
   expect(own.filter((c) => c.key === 'relay')).toEqual([{ key: 'relay', label: 'Mine', command: ['x'] }]);
   expect(own.some((c) => c.key === 'check')).toBe(false);
+});
+
+describe('a command step shows where it got to', () => {
+  test('stderr reaches onErr as it comes, and the last line is what the step shows', async () => {
+    const heard: string[] = [];
+    const r = await run(['sh', '-c', 'echo "relay review: omni#1 at abc" >&2; sleep 0.5; echo "relay: hunt/logic started" >&2; echo "{}"'], '.', undefined, 0, undefined, (soFar) => heard.push(lastLine(soFar)));
+    expect(r.out.trim()).toBe('{}');
+    // Heard before the command ended: the first line arrives on its own, half a second ahead of the rest.
+    expect(heard).toContain('relay review: omni#1 at abc');
+    expect(heard.at(-1)).toBe('relay: hunt/logic started');
+    expect(lastLine(r.err)).toBe('relay: hunt/logic started');
+  });
+
+  test('a stopped step keeps its last line after STOPPED, and plain STOPPED when it said nothing', () => {
+    expect(stoppedOutput()).toBe(STOPPED);
+    expect(stoppedOutput('relay: verify/c2 started')).toBe(`${STOPPED}. Last it said: relay: verify/c2 started`);
+  });
 });

@@ -45,15 +45,32 @@ export const DENY_EDITS = ['Edit', 'Write', 'NotebookEdit'];
 
 type Proc = ReturnType<typeof Bun.spawn>;
 
-/** Runs a command. Pass `procs` to keep hold of it while it runs, so Stop can kill it. */
-export async function run(cmd: string[], cwd: string, env?: Record<string, string | undefined>, timeoutMs = 0, procs?: Set<Proc>) {
+/** Runs a command. Pass `procs` to keep hold of it while it runs, so Stop can kill it, and `onErr` to hear its stderr as it comes. */
+export async function run(cmd: string[], cwd: string, env?: Record<string, string | undefined>, timeoutMs = 0, procs?: Set<Proc>, onErr?: (soFar: string) => void) {
   const proc = Bun.spawn(cmd, { cwd, env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
   procs?.add(proc);
   const timer = timeoutMs ? setTimeout(() => proc.kill(), timeoutMs) : null;
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), readErr(proc.stderr as ReadableStream<Uint8Array>, onErr), proc.exited]);
   procs?.delete(proc);
   if (timer) clearTimeout(timer);
   return { out, err, code, timedOut: proc.signalCode === 'SIGTERM' };
+}
+
+async function readErr(stream: ReadableStream<Uint8Array>, onErr?: (soFar: string) => void) {
+  if (!onErr) return new Response(stream).text();
+  const dec = new TextDecoder();
+  let all = '';
+  for await (const chunk of stream) {
+    all += dec.decode(chunk, { stream: true });
+    onErr(all);
+  }
+  return all + dec.decode();
+}
+
+/** The last non-empty line a command wrote, to show where it got to. */
+export function lastLine(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  return (lines.at(-1) ?? '').slice(0, 240);
 }
 
 export async function git(cwd: string, args: string[]) {
@@ -141,7 +158,7 @@ async function claude(prompt: string, o: ClaudeOptions): Promise<any> {
 // Check and Taste run on every PR, so they're told what's already been said there and skip it.
 const HEARS_SAID = new Set(['check', 'taste']);
 
-async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = ''): Promise<string> {
+async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = '', onErr?: (soFar: string) => void): Promise<string> {
   const floor = check.key === 'brief' ? pathFloor(pr.files.map((f) => f.path), red) : [];
   const fill = (s: string) => s.replace(/\{url\}/g, pr.url).replace(/\{repo\}/g, pr.repo).replace(/\{number\}/g, String(pr.number));
   const minutes = check.minutes ?? (check.optional ? 45 : 20);
@@ -151,8 +168,8 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     // A command that posts its own review needs the real gh and git; every other check gets the read-only wrappers.
     const path = check.posts ? process.env.PATH : `${READONLY_BIN}:${process.env.PATH}`;
     const env = { ...process.env, PATH: path, GH_REVIEW_WORKTREES: worktrees, GH_REVIEW_FINDINGS: findingsFile || undefined, CLAUDECODE: undefined };
-    const r = await run(check.command.map(fill).map(expand), cwd, env, minutes * 60_000, procs);
-    if (r.timedOut) throw new Error(`timed out after ${minutes} minutes`);
+    const r = await run(check.command.map(fill).map(expand), cwd, env, minutes * 60_000, procs, onErr);
+    if (r.timedOut) throw new Error(`timed out after ${minutes} minutes${lastLine(r.err) ? `; last it said: ${lastLine(r.err)}` : ''}`);
     if (r.code !== 0) throw new Error((r.err || r.out).trim().slice(-2000) || `${check.command[0]} exited ${r.code}`);
     // relay prints its receipt; the page reads the findings from it.
     if (check.key === 'relay') return JSON.stringify(parseRelayReview(r.out));
@@ -247,11 +264,14 @@ async function saveToolFindings(check: Check, pr: PRDetail, path: string, review
 // Runs going on in this server, so Stop can reach their Claude processes.
 interface Live {
   stopped: boolean;
-  steps: Map<string, { stopped: boolean; procs: Set<Proc> }>;
+  /** `said` is the last line a command step wrote to stderr, kept so a stopped step shows where it was. */
+  steps: Map<string, { stopped: boolean; procs: Set<Proc>; said?: string }>;
   mark: (key: string) => void;
 }
 const live = new Map<number, Live>();
 export const STOPPED = 'Stopped by you';
+/** A stopped step's output: STOPPED, then where it had got to when it has said. */
+export const stoppedOutput = (said?: string) => (said ? `${STOPPED}. Last it said: ${said}` : STOPPED);
 
 /** Stops a running review, or just one of its steps. Kills the step's Claude processes; the worktree is cleaned up as usual. */
 export function stopReview(url: string, key?: string): boolean {
@@ -317,7 +337,7 @@ export async function startReview(url: string, extras: string[], only: string[] 
     steps: new Map(checks.map((c) => [c.key, { stopped: false, procs: new Set<Proc>() }])),
     mark: (key) => {
       const st = steps.find((x) => x.key === key);
-      if (st && (st.status === 'running' || st.status === 'queued')) set(key, { status: 'skipped', endedAt: now(), output: STOPPED });
+      if (st && (st.status === 'running' || st.status === 'queued')) set(key, { status: 'skipped', endedAt: now(), output: stoppedOutput(ctl.steps.get(key)?.said) });
     },
   };
   live.set(id, ctl);
@@ -359,7 +379,14 @@ export async function startReview(url: string, extras: string[], only: string[] 
           return set(c.key, { status: 'skipped', output: `This PR's branch doesn't have ${c.needsInPR} yet. Rebasing it on its base branch may bring it in.` });
         set(c.key, { status: 'running', startedAt: now() });
         try {
-          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said);
+          // A command step's latest stderr line shows on the running step, so a long one visibly moves.
+          const onErr = (soFar: string) => {
+            const line = lastLine(soFar);
+            if (!line || line === sc.said || sc.stopped) return;
+            sc.said = line;
+            set(c.key, { output: line });
+          };
+          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said, onErr);
           if (sc.stopped) return ctl.mark(c.key);
           set(c.key, { status: 'done', endedAt: now(), output });
         } catch (e) {

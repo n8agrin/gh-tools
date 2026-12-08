@@ -330,6 +330,8 @@ const shownRunAfter = (reviews) => reviews.find((x) => x.status !== 'running' &&
 const liveRun = () => state.reviews.find((x) => x.status === 'running');
 // A run you stopped as a whole has nothing new to show, so the one before it stays up.
 const STOPPED = 'Stopped by you';
+// A stopped step's output may go on to say where it had got to.
+const wasStopped = (s) => s.status === 'skipped' && String(s.output ?? '').startsWith(STOPPED);
 const shownRun = () =>
   state.reviews.find((x) => x.id === state.shown) ?? state.reviews.find((x) => x.status !== 'running' && x.error !== STOPPED) ?? state.reviews.find((x) => x.status !== 'running') ?? state.reviews[0];
 
@@ -369,7 +371,7 @@ function stepTime(s) {
   if (s.status === 'running') return `${dur(secs(s.startedAt))}${p.over ? ' · longer than usual' : p.left > 1 ? ` · ~${dur(p.left)} left` : ''}`;
   if (s.status === 'queued') return `usually ${dur(typical(s.key))}`;
   if (s.status === 'done') return s.startedAt && s.endedAt ? took(s.startedAt, s.endedAt) : 'done';
-  if (s.status === 'skipped') return s.output === STOPPED ? 'stopped' : 'skipped';
+  if (s.status === 'skipped') return wasStopped(s) ? 'stopped' : 'skipped';
   return s.status;
 }
 
@@ -426,7 +428,7 @@ function drawerRun() {
       const x = live && (s.status === 'running' || s.status === 'queued') && s.key !== 'worktree' && s.key !== 'gate' ? `<button class="sx" type="button" data-stop="${esc(s.key)}" title="Stop just this step">×</button>` : '';
       const sec = STEP_SECTION[s.key];
       const name = sec && s.status === 'done' ? `<button class="rl link" type="button" data-sec-go="${esc(sec)}" title="Go to this section">${esc(stepLabel(s))}</button>` : `<span class="rl">${esc(stepLabel(s))}</span>`;
-      const why = (s.status === 'failed' || (s.status === 'skipped' && s.output !== STOPPED)) && s.output ? `<span class="rwhy">${esc(String(s.output).slice(0, 240))}</span>` : '';
+      const why = (s.status === 'failed' || s.status === 'running' || (s.status === 'skipped' && s.output !== STOPPED)) && s.output ? `<span class="rwhy">${esc(String(s.output).slice(0, 240))}</span>` : '';
       return `<div class="rstep ${s.status}" data-key="${esc(s.key)}">${box}${name}<span class="rt">${esc(stepTime(s))}</span>${x}<span class="rb"><i style="width:${Math.round(p.frac * 100)}%"></i></span>${why}</div>`;
     })
     .join('');
