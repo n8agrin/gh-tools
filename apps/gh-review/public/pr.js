@@ -1660,6 +1660,9 @@ async function submitReview() {
   open(state.back === 'submit' ? 'brief' : state.back);
 }
 
+// A new or deleted file: every line on one side, so side by side would leave half the width empty.
+const oneSided = (f) => f.hunks.every((h) => h.lines.every((l) => l[0] === '+')) || f.hunks.every((h) => h.lines.every((l) => l[0] === '-'));
+
 // Side by side like GitHub: context on both sides, and each run of removals paired with the additions after it.
 function splitRows(lines, noteAt, path) {
   const out = [];
@@ -1789,19 +1792,23 @@ function diffHtml(path, notes) {
   };
   const lang = langOf(path);
   let shown = 0;
+  const one = oneSided(f);
+  const split = state.split && !one;
+  // A new file has no old line numbers and a deleted one no new ones, so that column goes.
+  const side = one ? (f.hunks[0].lines[0][0] === '+' ? 'added' : 'deleted') : '';
   const parts = f.hunks.map((h, i) => {
     if (shown >= MAX_LINES) return '';
     if ((!h.html && window.hljs) || h.lang !== lang) (h.html = highlightHunk(h, lang)), (h.lang = lang);
     const lines = h.lines.slice(0, MAX_LINES - shown).map((l, k) => [...l.slice(0, 4), h.html?.[k] ?? esc(l[3])]);
     shown += lines.length;
-    const rows = state.split ? splitRows(lines, noteAt, path) : lines
+    const rows = split ? splitRows(lines, noteAt, path) : lines
       .map(([s, o, n, code, html]) => {
         const cls = s === '+' ? 'a' : s === '-' ? 'd' : '';
         const [side, ln] = s === '-' ? ['LEFT', o] : ['RIGHT', n];
         return `<div class="dl ${cls}">${cmtBtn(path, side, ln, code)}<span class="o">${o}</span><span class="nn">${n}</span><span class="s">${s === ' ' ? '' : s === '-' ? '−' : '+'}</span><span class="c">${html}</span></div>${s !== '-' ? noteAt(n) : ''}${commentsAt(path, side, ln)}`;
       })
       .join('');
-    return `<div class="diff ${state.split ? 'split' : ''}"><div class="hh"><span>${esc(h.head)} ${esc(h.ctx)}</span><span>${i + 1} of ${plural(f.hunks.length, 'hunk')}</span></div>${rows}</div>`;
+    return `<div class="diff ${split ? 'split' : side}"><div class="hh"><span>${esc(h.head)} ${esc(h.ctx)}</span><span>${i + 1} of ${plural(f.hunks.length, 'hunk')}</span></div>${rows}</div>`;
   });
   const total = f.hunks.reduce((a, h) => a + h.lines.length, 0);
   const more = total > MAX_LINES ? `<p class="nodiff">Showing the first ${num(MAX_LINES)} of ${num(total)} lines. <a href="${esc(fileUrl(path))}" target="_blank" rel="noreferrer">The rest is on GitHub</a>.</p>` : '';
@@ -1833,7 +1840,7 @@ function fileView(m, path) {
   const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
   // The link under the name is plain so it can be dragged or opened in a split pane.
   let html = `<div class="fview"><div class="fhead"><span class="names"><span class="dir">${esc(dir)}</span><span class="line"><span class="base">${esc(base(path))}</span><span class="n"><span class="add">+${add}</span> <span class="del">−${del}</span></span><span class="lvl ${levelCls}">${esc(level)}</span></span><a class="rawlink" href="${esc(fileUrl(path))}" target="_blank" rel="noreferrer" title="This file in the PR on GitHub">${esc(fileUrl(path).replace(/^https:\/\//, ''))}</a></span>`;
-  html += `<span class="acts">${isMd(path) ? `<button class="btn ${state.mdRendered ? 'on' : ''}" type="button" id="f-md" title="Rendered markdown or the diff (m)">${state.mdRendered ? 'Diff' : 'Rendered'} <kbd>m</kbd></button>` : ''}<button class="btn" type="button" id="f-split" title="Side by side or one column (s)">${state.split ? 'Unified' : 'Split'} <kbd>s</kbd></button><button class="btn ${$('#chat').hidden ? '' : 'on'}" type="button" id="f-ask">Ask Claude <kbd>c</kbd></button><button class="btn" type="button" id="f-gh">GitHub <kbd>o</kbd></button><button class="btn ${done ? '' : 'primary'}" type="button" id="f-mark">${done ? 'Reviewed ✓' : 'Mark reviewed'}<kbd>space</kbd></button></span></div>`;
+  html += `<span class="acts">${isMd(path) ? `<button class="btn ${state.mdRendered ? 'on' : ''}" type="button" id="f-md" title="Rendered markdown or the diff (m)">${state.mdRendered ? 'Diff' : 'Rendered'} <kbd>m</kbd></button>` : ''}${state.diff?.[path] && oneSided(state.diff[path]) ? '' : `<button class="btn" type="button" id="f-split" title="Side by side or one column (s)">${state.split ? 'Unified' : 'Split'} <kbd>s</kbd></button>`}<button class="btn ${$('#chat').hidden ? '' : 'on'}" type="button" id="f-ask">Ask Claude <kbd>c</kbd></button><button class="btn" type="button" id="f-gh">GitHub <kbd>o</kbd></button><button class="btn ${done ? '' : 'primary'}" type="button" id="f-mark">${done ? 'Reviewed ✓' : 'Mark reviewed'}<kbd>space</kbd></button></span></div>`;
   // A note whose line is in the diff reads there, on its line; only the rest are listed up here.
   const rendered = isMd(path) && state.mdRendered;
   const onDiff = rendered ? new Set() : shownLines(path);
