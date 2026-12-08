@@ -286,6 +286,9 @@ pre.err { color: var(--red); font-size: 12px; white-space: pre-wrap; margin: 4px
 .hh { display: flex; justify-content: space-between; gap: 10px; padding: 5px 12px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); }
 .hh span + span { font-family: "IBM Plex Sans", sans-serif; font-size: 12px; color: var(--faint); }
 .dl { display: grid; grid-template-columns: 22px 44px 44px 18px minmax(0, 1fr); }
+/* A new or deleted file drops the line-number column that would be empty. */
+.diff.added .dl, .diff.deleted .dl { grid-template-columns: 22px 44px 18px minmax(0, 1fr); }
+.diff.added .dl > .o, .diff.deleted .dl > .nn { display: none; }
 .dl.a { background: var(--add-bg); }
 .dl.d { background: var(--del-bg); }
 .dl .o, .dl .nn { text-align: right; padding-right: 8px; color: var(--faint); user-select: none; }
@@ -425,6 +428,12 @@ footer .ks > span { display: flex; gap: 3px; align-items: center; }
 .hljs-type, .hljs-title.class_, .hljs-built_in, .hljs-params, .hljs-variable.language_ { color: var(--hl-type); }
 .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--hl-var); }
 .hljs-name, .hljs-tag, .hljs-selector-pseudo { color: var(--hl-tag); }
+/* Shiki's tokens in the diff carry both GitHub themes' colors; the page's theme picks one. */
+.tok { color: var(--shiki-light); font-style: var(--shiki-light-font-style, normal); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tok { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style, normal); }
+}
+:root[data-theme="dark"] .tok { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style, normal); }
 .hljs-addition { color: var(--add); }
 .hljs-deletion { color: var(--del); }
 
