@@ -526,7 +526,7 @@ function sidebar(m) {
   const sig = signalOf(m.steps);
   let html = '';
   if (g.sendBack) html += `<div class="sendback"><span class="k1">Send back</span><b>Author should run a bug pass</b><span>No bug-pass label and no Copilot review.</span></div>`;
-  html += `<section class="prog"><div class="top"><span><span class="big">${done}</span><span class="of">of ${reading.length} reviewed</span></span><span class="left">${left ? `~${left} min left` : 'nothing left'}</span></div>`;
+  html += `<section class="prog"><div class="top"><span><span class="big">${done}</span><span class="of">of ${reading.length} read</span></span><span class="left">${left ? `~${left} min` : 'nothing left'}</span></div>`;
   html += `<span class="pbar">${reading.map((f) => `<i class="${R.has(f.file) ? 'on' : ''}"></i>`).join('')}</span>`;
   const lane = doneOutput(m.steps, 'brief');
   if (lane && LANE[lane.lane]) html += `<span class="risk c-${LANE_TONE[lane.lane]}"><i class="dot"></i><b>${esc(LANE[lane.lane])}</b><span class="rs" title="${esc(lane.intent)}">${lane.lane === 'answer' ? esc(plural(lane.decisions.length, 'question')) : esc(lane.kind || lane.intent)}</span></span>`;
@@ -534,15 +534,15 @@ function sidebar(m) {
   if (mc && CALL[mc.call]) html += `<span class="risk c-${CALL_TONE[mc.call]}"><i class="dot"></i><b>${esc(CALL[mc.call])}</b><span class="rs" title="${esc(mc.reason)}">${esc(mc.reason)}</span></span>`;
   if (sig) html += `<span class="risk c-${esc(sig.color)}"><i class="dot"></i><b>${esc(sig.title)}</b><span class="rs" title="${esc(sig.reason)}">${esc(sig.reason)}</span></span>`;
   html += `</section><nav>`;
-  const item = (id, label, meta, hot = false) =>
-    `<div class="it ${R.has(id) ? 'done' : ''} ${state.cur === id ? 'cur' : ''} ${speakingOn(id) ? 'speaking' : ''}" data-go="${esc(id)}" title="${esc(id === 'brief' ? label : id)}"><span class="box" data-tick="${esc(id)}" title="Mark reviewed (space)">${R.has(id) ? '✓' : ''}</span><span class="lbl">${id === 'brief' ? esc(label) : nameHtml(id)}</span><span class="im ${hot ? 'hot' : ''}">${esc(meta)}</span></div>`;
+  const item = (id, label, meta, hot = false, tag = '') =>
+    `<div class="it ${R.has(id) ? 'done' : ''} ${state.cur === id ? 'cur' : ''} ${speakingOn(id) ? 'speaking' : ''}" data-go="${esc(id)}" title="${esc(id === 'brief' ? label : id)}"><span class="box" data-tick="${esc(id)}" title="Mark reviewed (space)">${R.has(id) ? '✓' : ''}</span><span class="lbl">${id === 'brief' ? esc(label) : nameHtml(id)}</span><span class="im ${hot ? 'hot' : ''}${tag ? ` k-${tag}` : ''}">${esc(meta)}</span></div>`;
   const d = doneOutput(m.steps, 'description');
   const nGaps = d ? d.gaps.length + (d.ui_change && !d.has_screenshots ? 1 : 0) : 0;
   const gaps = d?.verdict === 'no description' ? 'no description' : nGaps ? plural(nGaps, 'gap') : '';
-  html += `<div class="grp"><span class="glabel"><span>Read first</span><span>${R.has('brief') ? 'read' : ''}</span></span>${item('brief', relayOf(m.steps) ? 'Brief: the call and findings' : 'Brief: the call, claims and shape', lane?.decisions?.length ? plural(lane.decisions.length, 'question') : gaps, !!(lane?.decisions?.length || gaps))}</div>`;
+  html += `<div class="grp gbrief">${item('brief', 'Brief', lane?.decisions?.length ? plural(lane.decisions.length, 'question') : gaps, !!(lane?.decisions?.length || gaps))}</div>`;
   for (const grp of m.groups) {
     const count = `${grp.files.filter((f) => R.has(f.file)).length}/${grp.files.length}`;
-    html += `<div class="grp"><span class="glabel"><span>${esc(grp.label)}</span><span>${count}</span></span>`;
+    html += `<div class="grp g-${esc(grp.key ?? '')}"><span class="glabel"><span>${esc(grp.label)} · ${grp.files.length}</span><span>${count}</span></span>`;
     for (const f of grp.files) {
       const ns = m.notes.filter((n) => n.file === f.file);
       const checks = ns.filter(isCheck).length;
@@ -550,10 +550,12 @@ function sidebar(m) {
       const taste = ns.filter((n) => n.kind === 'taste').length;
       const imp = ns.filter((n) => n.kind === 'important').length;
       const nits = ns.filter((n) => n.kind === 'nit').length;
-      const meta = !m.lists ? `+${f.add} −${f.del}` : imp ? `${imp} Important` : nits ? plural(nits, 'Nit') : checks ? `${checks} check` : untested ? `${untested} untested` : taste ? `${taste} taste` : `${mins(f)}m`;
+      // One tag per file, the most serious note on it, in that note's color.
+      const fix = ns.filter((n) => n.kind === 'fix').length;
+      const [meta, tag] = !m.lists ? [`+${f.add} −${f.del}`, ''] : imp ? ['Important', 'important'] : ns.some((n) => n.kind === 'finding') ? ['Bug', 'finding'] : nits ? ['Nit', 'nit'] : fix ? ['Fix', 'fix'] : checks ? ['Verify', 'check'] : untested ? ['Untested', 'test-gap'] : taste ? ['Taste', 'taste'] : [`${mins(f)}m`, ''];
       const mine = state.comments.filter((c) => c.path === f.file).length;
       const talk = threadCount(f.file);
-      html += item(f.file, base(f.file), [meta, talk && `${talk} 💬`, mine && `${mine} yours`].filter(Boolean).join(' · '), checks > 0);
+      html += item(f.file, base(f.file), [meta, talk && `${talk} 💬`, mine && `${mine} yours`].filter(Boolean).join(' · '), checks > 0, tag);
     }
     html += `</div>`;
   }
@@ -615,7 +617,7 @@ function headMeta() {
 
 const tools = `<span class="tools"><button class="ask-md" type="button" title="Ask Claude about this section">Ask</button><button class="copy-md" type="button" title="Copy this section as markdown for a GitHub comment">Copy</button></span>`;
 // The steps each section comes from, so its Rerun button redoes just those.
-const SEC_STEPS = { lane: ['brief', 'check'], claims: ['brief'], shape: ['brief'], merge: ['merge', 'check'], risk: ['guide', 'signal'], help: ['help'], description: ['description'], explain: ['explain'], taste: ['taste'], feedback: ['check', 'taste'] };
+const SEC_STEPS = { lane: ['brief', 'check'], claims: ['brief'], shape: ['brief'], merge: ['merge', 'check'], risk: ['guide', 'signal'], help: ['help'], description: ['description'], explain: ['explain'], taste: ['taste'], feedback: ['relay', 'check', 'guide', 'taste'] };
 const rerunBtn = (id) => {
   // Only steps your config still has; a retired one (signal, merge) would be dropped by the server anyway.
   const has = (k) => !state.checks || state.checks.some((c) => c.key === k);
@@ -804,9 +806,10 @@ function laneSection(steps, r) {
   if (lead) body += `<p class="mreason">${lead}</p>`;
   if (b.behavior_change && !/^none/i.test(b.behavior_change)) body += `<p class="mwhy"><b>Behavior change:</b> ${t(b.behavior_change)}</p>`;
   const mine = state.pr.mine;
+  if (b.decisions?.length) body += `<div class="dhead"><h2>Only you can decide</h2><span class="sub">the code can't settle ${b.decisions.length === 1 ? 'this' : 'these'}</span></div>`;
   body += (b.decisions ?? [])
     .map(
-      (d, i) => `<div class="decision"><span class="kicker">Your decision${b.decisions.length > 1 ? ` ${i + 1} of ${b.decisions.length}` : ''}</span><p class="dq">${t(d.question)}</p><p class="ds">${t(d.stake)}${d.why_you ? ` <span class="faint">${t(d.why_you)}</span>` : ''}</p>${d.where ? `<p class="dw">Look at ${where(d.where)}</p>` : ''}<span class="dacts"><button class="btn" type="button" data-decide="ask" data-i="${i}">Ask the author</button>${d.where ? `<button class="btn quiet" type="button" data-decide="read" data-i="${i}">Read the code first</button>` : ''}</span></div>`,
+      (d, i) => `<div class="decision"><span class="dn">${i + 1}</span><div class="dbody"><p class="dq">${t(d.question)}</p><p class="ds">${t(d.stake)}${d.why_you ? ` <span class="faint">${t(d.why_you)}</span>` : ''}${d.where ? ` ${where(d.where)}` : ''}</p></div><span class="dacts"><button class="btn" type="button" data-decide="ask" data-i="${i}">Ask the author</button>${d.where ? `<button class="btn" type="button" data-decide="read" data-i="${i}">Read the code</button>` : ''}</span></div>`,
     )
     .join('');
   // One approve for the whole brief: answering yes to every decision is what approving means here.
@@ -906,16 +909,8 @@ function addNote(x) {
 }
 
 // Each kind of note gets its own group, in FB_ORDER, with a line on where it came from.
-const FB_GROUP = {
-  important: ['Important', 'should be fixed before merge'],
-  nit: ['Nits', 'minor, worth fixing'],
-  'pre-existing': ['Pre-existing', 'bugs that were here before this PR'],
-  finding: ['Bugs', 'from the bug hunt, checked by the skeptic'],
-  fix: ['Fixes', 'worth making before merge, from the brief'],
-  check: ['Verify', 'spots the reading guide wants a person to check'],
-  'test-gap': ['Untested', 'behavior no test covers'],
-  taste: ['Taste', 'duplicate code and simpler ways to write it'],
-};
+// Where each kind of note comes from, under its location, so you know what checked it.
+const FB_SOURCE = { important: 'relay review', nit: 'relay review', 'pre-existing': 'relay review, already in the code', finding: 'bug hunt, checked by a skeptic', fix: 'the brief', check: 'reading guide, checked by a refuter', 'test-gap': 'reading guide, checked by a refuter', taste: 'taste, checked against prior art' };
 const FB_CHIP = { important: 'Important', nit: 'Nit', 'pre-existing': 'Pre-existing', finding: 'Bug', fix: 'Fix', check: 'Verify', 'test-gap': 'Untested', taste: 'Taste' };
 const lineOf = (x) => Number(String(x.lines ?? '').split('-')[0]) || 1;
 // Names a note is about: camelCase or snake_case identifiers and `code` spans, which tell one issue from another.
@@ -972,16 +967,11 @@ function feedbackSection(m, steps) {
     const tone = x.kind === 'finding' && x.color === 'red' ? ' red' : '';
     // relay's reasoning is there when you want it, folded so the list stays a list.
     const why = !x.scenario ? '' : isSev(x) ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p>${x.instances?.length ? `<p class="faint">Also at ${x.instances.map((w) => whereLink(w, m.r?.headSha)).join(', ')}</p>` : ''}</details>` : `<p class="why">${t(x.scenario)}</p>`;
-    return `<div class="fb${sent || done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${why}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
+    return `<div class="fb${sent || done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}" title="Written by AI">${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p><span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}<span class="fsrcl">${FB_SOURCE[x.kind] ?? ''}</span>${chip}${rateBtns(x)}</span>${why}</div><span class="fa">${btn}${place}</span></div>`;
   };
-  const groups = kinds
-    .filter((k) => !state.fbKind || state.fbKind === k)
-    .map((k) => {
-      const rows = items.filter((x) => x.kind === k).map(row).join('');
-      const [title, sub] = FB_GROUP[k];
-      return rows ? `<div class="fgroup"><div class="fgh"><h3 class="k-${k}">${title}</h3><span class="faint">${sub}</span></div>${rows}</div>` : '';
-    })
-    .join('');
+  // One list, most serious first; each card's chip says what kind of note it is.
+  const rows = items.filter((x) => !state.fbKind || state.fbKind === x.kind).map(row).join('');
+  const groups = rows ? `<div class="fcards">${rows}</div>` : '';
   let body = '';
   if (rv?.skipped) body += `<p class="mwhy"><b>relay review skipped:</b> ${t(rv.skipped)}</p>`;
   else if (rv) body += `<p class="fsrc">${items.length ? '' : '<b>No findings.</b> '}From relay review${rv.backend ? ` (${esc(rv.backend)}${rv.costUsd ? `, $${rv.costUsd.toFixed(2)}` : ''})` : ''}. Nothing goes to the author unless you add it.</p>`;
@@ -1006,7 +996,7 @@ function feedbackSection(m, steps) {
   const same = [...new Set(issues.values())].reduce((a, g) => a + g.notes.length, 0);
   if (rv) {
     const n = (k) => items.filter((x) => x.kind === k).length;
-    const counts = [n('important') && `<span class="c-red">${n('important')} Important</span>`, n('nit') && plural(n('nit'), 'Nit'), n('pre-existing') && `${n('pre-existing')} Pre-existing`, n('fix') && `${n('fix')} ${n('fix') === 1 ? 'Fix' : 'Fixes'}`, n('check') && `${n('check')} Verify`, n('test-gap') && `${n('test-gap')} Untested`, n('taste') && `${n('taste')} Taste`].filter(Boolean).join(' · ');
+    const counts = [n('important') && `<span class="c-red">${n('important')} Important</span>`, n('nit') && `<span class="c-yellow">${plural(n('nit'), 'Nit')}</span>`, n('pre-existing') && `${n('pre-existing')} Pre-existing`, n('fix') && `<span class="c-yellow">${n('fix')} ${n('fix') === 1 ? 'Fix' : 'Fixes'}</span>`, n('check') && `<span class="k-check">${n('check')} Verify</span>`, n('test-gap') && `<span class="k-test-gap">${n('test-gap')} Untested</span>`, n('taste') && `<span class="k-taste">${n('taste')} Taste</span>`].filter(Boolean).join(' · ');
     // What the refuter took out of the guide's notes, one click away so a wrong drop can be caught.
     const gone = doneOutput(steps, 'guide')?.dropped ?? [];
     if (gone.length) body += `<details class="fwhy"><summary>The refuter dropped ${plural(gone.length, 'Verify or Untested note')}</summary>${gone.map((x) => `<p>${t(x.note)} ${whereLink(`${x.file}:${x.lines}`, m.r?.headSha)} <span class="faint">${t(x.reason)}</span></p>`).join('')}</details>`;
@@ -1021,7 +1011,7 @@ function brief(m) {
   const { r, steps } = m;
   const ex = doneOutput(steps, 'explain');
   const bf = doneOutput(steps, 'brief');
-  let html = `<div class="brief"><div class="head"><span class="kicker">Read first · about 2 min</span><h1>${esc(pr.title)}</h1>${headMeta()}${ex && !bf ? `<p class="purpose">${t(ex.one_liner)}</p>` : ''}</div>`;
+  let html = `<div class="brief"><div class="head"><span class="ref mono">${esc(pr.repo.split('/')[1])}#${pr.number}</span><h1>${esc(pr.title)}</h1>${headMeta()}${ex && !bf ? `<p class="purpose">${t(ex.one_liner)}</p>` : ''}</div>`;
 
   // A config with the brief has retired the merge call and the help list; a run from before it
   // still carries them, so offer the brief in their place instead of showing the old page.
@@ -1102,7 +1092,9 @@ function brief(m) {
   for (const s of r?.steps ?? []) if (!SHOWN.includes(s.key)) html += bsec(s.key, s.label, `<div class="other">${hasFindings(s.key) && s.status === 'done' && pr.mine ? findingsPick(r, s) : ''}${stepBody(s)}</div>`);
 
   const read = state.reviewed.has('brief');
-  html += `<div class="cta"><button class="btn primary" type="button" id="brief-done">${read ? 'Start the files' : 'Done reading, start the files'}<kbd>space</kbd></button><span>Ticks this off and moves it out of the way. It stays one click away in the list.</span></div>`;
+  const toRead = m.lists?.main.length ?? 0;
+  const folded = m.lists?.routine.length ?? 0;
+  html += `<div class="cta"><button class="btn primary" type="button" id="brief-done">Start the files<kbd>space</kbd></button><span>${toRead ? `${plural(toRead, 'file')} to read${folded ? `, ${plural(folded, 'routine file')} folded` : ''}.` : ''} Marks the brief read; it stays in the list.</span></div>`;
   return html + `</div>`;
 }
 
@@ -1675,7 +1667,7 @@ function diffHtml(path, notes) {
     const here = n && at.get(n);
     if (!here) return '';
     at.delete(n);
-    return here.map((x) => `<div class="inote"><div class="nt"><b class="${isSev(x) ? `k-${x.kind}` : ''}">${NOTE_WORD[x.kind] ?? ''}</b> ${t(x.note)}${isSev(x) && x.scenario ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p></details>` : ''}${exampleHtml(x.example, path)}</div>${noteBtn(path, n, x)}${rateBtns(x)}</div>`).join('');
+    return here.map((x) => `<div class="inote k-${x.kind}${x.kind === 'finding' && x.color === 'red' ? ' red' : ''}">${FB_CHIP[x.kind] ? `<span class="fk k-${x.kind}" title="Written by AI">${FB_CHIP[x.kind]}</span>` : ''}<div class="nt">${FB_CHIP[x.kind] ? '' : `<b>${NOTE_WORD[x.kind] ?? ''}</b> `}${t(x.note)}${FB_SOURCE[x.kind] ? `<span class="nsrc">${FB_SOURCE[x.kind]}</span>` : ''}${isSev(x) && x.scenario ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p></details>` : ''}${exampleHtml(x.example, path)}</div>${noteBtn(path, n, x)}${rateBtns(x)}</div>`).join('');
   };
   const lang = langOf(path);
   let shown = 0;
@@ -2061,14 +2053,14 @@ const drawTheme = () => ($('#theme').textContent = isDark() ? 'Dark' : 'Light');
 const toggleTheme = () => setTheme(isDark() ? 'light' : 'dark');
 
 // Reading faces for prose. Bookerly is Amazon's and can't be served from here, so it shows only if it's installed and falls back to Literata.
-const FONTS = [['serif', 'Source Serif'], ['garamond', 'Garamond'], ['bookerly', 'Bookerly'], ['noto', 'Noto Sans'], ['mono', 'JetBrains Mono']];
+const FONTS = [['sans', 'Plex Sans'], ['serif', 'Source Serif'], ['garamond', 'Garamond'], ['bookerly', 'Bookerly'], ['noto', 'Noto Sans'], ['mono', 'JetBrains Mono']];
 const fontNow = () => FONTS.find(([k]) => k === document.documentElement.dataset.font) ?? FONTS[0];
 const drawFont = () => ($('#font').textContent = fontNow()[1]);
 function nextFont() {
   const [key, name] = FONTS[(FONTS.indexOf(fontNow()) + 1) % FONTS.length];
-  if (key === 'serif') delete document.documentElement.dataset.font;
+  if (key === 'sans') delete document.documentElement.dataset.font;
   else document.documentElement.dataset.font = key;
-  try { key === 'serif' ? localStorage.removeItem('prFont') : localStorage.setItem('prFont', key); } catch {}
+  try { key === 'sans' ? localStorage.removeItem('prFont') : localStorage.setItem('prFont', key); } catch {}
   drawFont();
   status(`Reading font: ${name}`);
 }

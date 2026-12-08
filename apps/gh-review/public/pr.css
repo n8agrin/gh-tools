@@ -28,8 +28,9 @@
 }
 .pr-page { height: 100vh; color: var(--text); font-family: "IBM Plex Sans", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
 .pr-page .mono, .pr-page kbd, .pr-page code, .pr-page .num { font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace; }
-/* Prose you read (summaries, notes, the brief, Claude's replies) is set in a text serif; the UI around it stays in Plex Sans and code stays in Plex Mono. */
-.pr-page { --read: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif; }
+/* Prose you read is set in Plex Sans like the rest of the page, and code in Plex Mono. Press f for a serif or another reading face. */
+.pr-page { --read: "IBM Plex Sans", -apple-system, sans-serif; }
+:root[data-font="serif"] .pr-page { --read: "Source Serif 4", "Iowan Old Style", Charter, Georgia, serif; }
 /* Press f to pick another reading face. Faces with a smaller or larger x-height get scaled to match Source Serif so the text doesn't jump in size. */
 :root[data-font="garamond"] .pr-page { --read: "EB Garamond", Garamond, Georgia, serif; --read-adjust: .475; }
 :root[data-font="bookerly"] .pr-page { --read: Bookerly, Literata, Georgia, serif; --read-adjust: .475; }
@@ -744,3 +745,146 @@ a.nadd:hover { color: var(--fg); }
 .aitag { display: inline-block; font-size: 11.5px; color: var(--muted); background: var(--sel); border-radius: 3px; padding: 0 6px; margin-right: 6px; }
 .pc.dup .pt2 { opacity: 0.75; }
 .pca { display: flex; gap: 10px; align-items: flex-start; }
+
+/* ——— Design A ———
+   One calm column: the PR, a three-cell verdict, the brief, numbered decisions, then the findings as one list of cards.
+   Files read as a list of names with one colored tag each; a finding on a file sits on its line as a card. */
+.pr-page { --soft: color-mix(in srgb, var(--text) 78%, var(--muted)); --link: var(--k-check); }
+
+/* Sidebar */
+#side { width: clamp(250px, 21vw, 290px); }
+.prog { padding: 20px 24px 14px; border-bottom: 0; gap: 10px; }
+.prog .big { font-size: 22px; }
+.prog .of { font-size: 14px; }
+.prog .left { font-size: 13px; }
+.pbar { height: 3px; gap: 0; background: var(--line); border-radius: 2px; overflow: hidden; }
+.pbar i { border-radius: 0; }
+.pbar i.on { background: var(--green); }
+.prog .risk { display: none; }
+#side nav { padding: 4px 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.grp { padding-top: 0; display: flex; flex-direction: column; gap: 2px; }
+.glabel { padding: 0 12px 4px; font-size: 12px; font-weight: 400; letter-spacing: .08em; }
+.g-full .glabel { color: var(--red); }
+.g-skim .glabel { color: var(--amber); }
+.glabel span + span { color: var(--faint); }
+.it { min-height: 34px; padding: 0 12px; gap: 10px; border-left: 0; border-radius: 6px; }
+.it.cur { background: var(--sel); }
+.it .box { width: 14px; height: 14px; border-radius: 3px; opacity: .55; }
+.it:hover .box, .it.done .box, .it.cur .box { opacity: 1; }
+.it .lbl { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; }
+.gbrief .it .lbl { font-family: "IBM Plex Sans", sans-serif; font-size: 15px; font-weight: 500; }
+.gbrief .it { min-height: 40px; }
+.gbrief .it .im.hot { color: var(--amber); }
+.it.done .lbl { text-decoration: none; }
+.it .im { font-size: 12px; font-weight: 600; color: var(--faint); }
+.it .im.k-important, .it .im.k-finding { color: var(--red); }
+.it .im.k-nit, .it .im.k-fix { color: var(--amber); }
+.it .im.k-check { color: var(--k-check); }
+.it .im.k-test-gap { color: var(--k-untested); }
+.it .im.k-taste { color: var(--k-taste); }
+.it .im:not([class*="k-"]):not(.hot) { font-weight: 400; }
+.hidden-note { margin: 0 12px; padding: 12px 0 0; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); text-align: left; }
+.subbox { padding: 12px 24px 16px; }
+.subbox .btn { justify-content: center; border-radius: 6px; padding: 8px 12px; }
+
+/* Brief */
+.brief { max-width: 940px; padding: 32px 48px 64px; gap: 28px; }
+.brief .head { gap: 6px; }
+.brief .head .ref { font-size: 13px; color: var(--muted); }
+.brief h1 { font-size: 26px; line-height: 1.3; text-wrap: pretty; }
+.brief .head .meta, .brief .head > :last-child { font-size: 13px; color: var(--muted); }
+#c-lane > .shead > h2 { display: none; }
+#c-lane > .shead { position: absolute; right: 0; top: -30px; }
+#c-lane { position: relative; }
+.merge { gap: 22px; }
+
+/* Verdict: risk, reviewers and your call in one rounded strip, bordered in the call's color. */
+.verdict { border-radius: 10px; overflow: hidden; border-color: var(--line); }
+.verdict:has(.vcell:last-child .c-green) { border-color: var(--green); }
+.verdict:has(.vcell:last-child .c-yellow) { border-color: var(--amber); }
+.verdict:has(.vcell:last-child .c-red) { border-color: var(--red); }
+.verdict .vcell { padding: 14px 18px; gap: 2px; }
+.verdict .vcell:last-child { background: color-mix(in srgb, var(--panel) 60%, var(--sel)); }
+.verdict .kicker { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.verdict .vword { font-size: 19px; }
+.verdict .vword i { display: none; }
+.verdict .msub { font-size: 13px; color: var(--soft); line-height: 1.45; }
+.mreason { font-size: 17px; line-height: 1.6; max-width: none; color: var(--text); }
+.mreason b { color: var(--fg); }
+.mwhy { font-size: 17px; line-height: 1.6; }
+
+/* Decisions: numbered, quiet, buttons on the right. */
+.dhead { display: flex; align-items: baseline; gap: 12px; margin-bottom: -12px; }
+.dhead h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--fg); }
+.dhead .sub { font-size: 13px; color: var(--muted); }
+.decision { flex-direction: row; align-items: flex-start; gap: 18px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); margin-top: -12px; }
+.dhead + .decision { margin-top: 0; }
+.decision .dn { font-family: "IBM Plex Mono", monospace; font-size: 14px; color: var(--amber); padding-top: 2px; }
+.decision .dbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.decision .dq { font-size: 15px; line-height: 1.5; color: var(--fg); max-width: none; }
+.decision .ds { font-size: 14px; line-height: 1.55; color: var(--soft); max-width: none; }
+.decision .dacts { flex-direction: column; flex-wrap: nowrap; gap: 6px; padding-top: 0; }
+.decision .dacts .btn { min-height: 0; justify-content: center; }
+.btn { border-radius: 6px; }
+
+/* Findings: one bordered list of cards, a filled chip in the note's color, where it came from under it. */
+#c-feedback .shead h2, .bfold > summary h2 { font-size: 18px; }
+.fsrc { font-size: 13px; }
+.fbar { border: 0; padding: 0; margin-top: 0; }
+.fchip { padding: 2px 8px; }
+.fcards { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.fcards .fb { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 16px; padding: 16px 20px; }
+.fcards .fb:first-child { border-top: 0; }
+.fb .fk, .inote .fk { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; color: var(--bg); background: var(--muted); }
+.fk.k-important, .fk.k-finding.red { background: var(--red); color: var(--bg); }
+.fk.k-nit, .fk.k-fix, .fk.k-finding { background: var(--amber); color: var(--bg); }
+.fk.k-pre-existing { background: var(--sel); color: var(--text); }
+.fk.k-check { background: var(--k-check); color: var(--bg); }
+.fk.k-test-gap { background: var(--k-untested); color: var(--bg); }
+.fk.k-taste { background: var(--k-taste); color: var(--bg); }
+.fb .fx p { color: var(--fg); font-size: 15px; line-height: 1.5; }
+.fb .fl { font-size: 13px; color: var(--muted); }
+.fb .fl .ref-l, .fb .fl a:first-child { font-family: "IBM Plex Mono", monospace; color: var(--soft); }
+.fsrcl::before { content: "· "; }
+.fsrcl:empty { display: none; }
+.fwhy summary { color: var(--link); font-size: 13px; }
+.fbfoot { border-top: 0; padding-top: 4px; }
+
+/* Folded receipts: bordered cards you open when you want them. */
+.bfold { border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.bfold + .bfold { margin-top: -14px; }
+.bfold > summary h2 { font-size: 15px; }
+.bfold > summary h2::before { display: none; }
+.bfold > summary .sub::after { content: " · show"; color: var(--faint); }
+.bfold[open] > summary .sub::after { content: " · hide"; }
+
+/* The way on */
+.cta { gap: 16px; font-size: 14px; }
+.cta .btn.primary { border-radius: 6px; padding: 9px 16px; }
+
+/* File page */
+.fhead { padding: 20px 48px 16px; border-bottom: 0; align-items: flex-end; }
+.fhead .dir { font-size: 13px; color: var(--muted); }
+.fhead .base { font-family: "IBM Plex Mono", monospace; font-size: 24px; font-weight: 500; }
+.fhead .n { font-size: 14px; }
+.fhead .lvl { font-size: 14px; font-family: "IBM Plex Mono", monospace; }
+.fhead .rawlink { display: none; }
+.fnotes { margin: 4px 48px 0; padding: 16px 20px; max-width: none; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 16px; line-height: 1.6; gap: 8px; }
+.fnotes:empty { display: none; }
+.diff { margin: 18px 48px 0; border-radius: 8px; }
+.diff + .diff { margin-top: 14px; }
+.nodiff { margin-left: 48px; margin-right: 48px; }
+.fnext { margin-left: 48px; margin-right: 48px; }
+
+/* A finding on its line: a card with its chip, bordered red when it's Important. */
+.inote { margin: 6px 14px 8px 62px; padding: 12px 16px; gap: 14px; align-items: flex-start; border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 1.5; }
+.inote.k-important, .inote.k-finding.red { border-color: var(--red); }
+.inote .fk { flex: none; margin-top: 1px; }
+.inote .nt { color: var(--fg); }
+.inote .nsrc { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.diff.split .inote { margin-left: calc(50% + 14px); }
+
+/* Footer: the run on the left, a few keys on the right. */
+footer .ks { gap: 18px; }
+.fsrc + .fbar { margin-top: 4px; }
+#c-feedback .shead .sub { font-weight: 500; }
