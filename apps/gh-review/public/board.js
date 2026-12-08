@@ -5,7 +5,7 @@ import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
 import { columnOrder, keepSelection, nearestTo } from './boardnav.js';
-import { relayRunOf, relayStep } from './relay.js';
+import { relayEnd, relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
 // Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
@@ -139,7 +139,7 @@ function card(p, stack) {
     ? ''
     : rr?.status === 'running'
       ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} · ${esc(relayStep(rr) || 'running')}</span></button>`
-      : `<button data-do="relay" class="relay" title="${esc(rr?.status === 'failed' ? `The last run failed:\n${rr.tail ?? ''}` : "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
+      : `<button data-do="relay" class="relay" title="${esc(relayEnd(rr).text || "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
   const open = selected
     ? `<div class="why">${esc(s.why)}</div>
        <div class="acts">

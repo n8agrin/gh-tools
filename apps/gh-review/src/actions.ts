@@ -77,6 +77,18 @@ async function finish(run: Run, code: number | null, why: string) {
   saveRun(run);
 }
 
+/** The end of a run's output, stdout then stderr, for the page to show when a run goes wrong. Each file is cut to its last `max` bytes. */
+export async function runLog(run: Run, max = 64_000): Promise<string> {
+  const read = async (f: string) => {
+    const file = Bun.file(f);
+    if (!(await file.exists())) return '';
+    const cut = Math.max(0, file.size - max);
+    return (cut ? '…\n' : '') + (await file.slice(cut).text());
+  };
+  const [out, err] = await Promise.all([read(run.log), read(`${run.log}.err`)]);
+  return [out.trim(), err.trim() && `--- stderr ---\n${err.trim()}`].filter(Boolean).join('\n\n');
+}
+
 /** Whether any process in the run's group is still going. A zombie doesn't count: it has ended, and nobody may reap it. */
 export function groupAlive(pgid: number): boolean {
   const ps = Bun.spawnSync(['ps', '-A', '-o', 'pgid=,stat=']);

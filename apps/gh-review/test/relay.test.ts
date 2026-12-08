@@ -162,3 +162,39 @@ test('relay runs from your checkout of the repo, so it reads the .relay.yaml the
     rmSync(checkout, { recursive: true });
   }
 });
+
+test('a failed or stopped run says how it ended, in full, with the stage', async () => {
+  const { relayBar, relayEnd } = await import('../public/relay.js');
+  const long = 'relay loop already stopped at head 425c198 with 1 Important finding open: Blanket 402 exclusion hides a block (a.ts:111). Resolve its thread on GitHub';
+  const base = { label: 'relay loop', startedAt: '2026-12-08T23:50:00Z', prHead: 'h' };
+  const failed = { ...base, status: 'failed', progress: { stages: ['loop'], finished: [], outcomes: {}, heads: {}, failedStage: 'loop', end: 'fail', error: `loop: ${long}` } };
+  expect(relayEnd(failed)).toEqual({ text: `Failed in Review loop: ${long}`, tone: 'fail' });
+  const bar = relayBar(failed);
+  expect(bar).toContain(`<div class="rl-msg fail">Failed in Review loop: ${long}</div>`);
+  expect(bar).toContain('data-log');
+  // A stop is a person's turn, not a failure, and keeps relay's reason.
+  const stopped = { ...base, status: 'done', progress: { stages: ['loop'], finished: ['loop'], outcomes: { loop: 'stuck' }, heads: {}, only: 'loop', end: 'stop', why: long } };
+  expect(relayEnd(stopped)).toEqual({ text: `Stopped after Review loop: ${long}`, tone: 'stop' });
+  expect(relayBar(stopped)).not.toContain('Done');
+  // An older relay with no progress shows its output's tail.
+  expect(relayEnd({ ...base, status: 'failed', tail: 'a\nboom' }).text).toBe('Failed: a\nboom');
+  // Nothing while it runs or after it ends well.
+  expect(relayEnd({ ...base, status: 'running', progress: failed.progress }).text).toBe('');
+  expect(relayEnd({ ...base, status: 'done', progress: { stages: ['status'], finished: ['status'], outcomes: {}, heads: {}, end: 'done' } }).text).toBe('');
+  expect(relayBar({ ...base, status: 'running', progress: failed.progress })).not.toContain('data-log');
+});
+
+test("a run's log is the end of its output and its stderr", async () => {
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { runLog } = await import('../src/actions');
+  const dir = mkdtempSync(join(tmpdir(), 'runlog-'));
+  const log = join(dir, 'r.log');
+  const run = { log } as any;
+  expect(await runLog(run)).toBe('');
+  writeFileSync(log, 'one\ntwo\n');
+  writeFileSync(`${log}.err`, 'relay run: loop: boom\n');
+  expect(await runLog(run)).toBe('one\ntwo\n\n--- stderr ---\nrelay run: loop: boom');
+  expect(await runLog(run, 4)).toBe('…\ntwo\n\n--- stderr ---\n…\noom');
+});

@@ -1,7 +1,7 @@
 // A small local server: serves the page, returns the queue, and does the two things a browser
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
 import { join } from 'node:path';
-import { listRuns, loadActions, resumeRuns, startAction } from './actions';
+import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
 import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
@@ -231,6 +231,12 @@ const server = Bun.serve({
       // A relay run also gets the PR's head as last fetched, so a stage done at an older commit shows as out of date.
       if (pathname === '/api/runs')
         return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r), prHead: cachedPR(r.prUrl)?.headSha } : r))));
+      if (pathname === '/api/runs/log') {
+        // Looked up by PR and action, never by path, so only a run's own log can be read.
+        const q = new URL(req.url).searchParams;
+        const run = listRuns().find((r) => r.prUrl === q.get('url') && r.action === (q.get('action') ?? 'relay'));
+        return run ? json({ log: run.log, text: await runLog(run) }) : json({ error: 'no such run' }, 404);
+      }
       if (pathname === '/api/live') return json(liveReviews());
       if (pathname === '/api/pr') {
         const pr = await fetchPR(new URL(req.url).searchParams.get('url') ?? '');

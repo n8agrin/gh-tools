@@ -22,6 +22,25 @@ const OUTCOME = { clean: 'done', findings: 'warn', stuck: 'warn', error: 'fail',
 const OUTCOME_WORD = { clean: 'clean', findings: 'found problems', stuck: 'stuck', error: "couldn't run", skipped: 'skipped' };
 
 /**
+ * How a finished run ended, in full: what happened, where, and what relay says to do next. '' while it
+ * runs or when it ended well. `tone` is fail for a failure, stop when a person must act.
+ */
+export function relayEnd(run) {
+  const p = run?.progress;
+  if (!run || run.status === 'running') return { text: '', tone: '' };
+  if (!p) return run.status === 'failed' ? { text: `Failed: ${(run.tail ?? '').trim()}`, tone: 'fail' } : { text: '', tone: '' };
+  if (p.end === 'stop') return { text: `Stopped${p.only ? ` after ${name(p.only)}` : ''}: ${p.why ?? ''}`, tone: 'stop' };
+  if (p.end === 'fail' || p.failedStage) {
+    // relay prefixes a step's error with the step ("loop: …"); the stage's name says it better.
+    const s = p.failedStage;
+    const err = String(p.error ?? '').replace(new RegExp(`^${s}: `), '');
+    return { text: `Failed${s ? ` in ${name(s)}` : ''}: ${err || (run.tail ?? '').trim().split('\n').pop()}`, tone: 'fail' };
+  }
+  if (run.status === 'failed') return { text: `Ended: ${(run.tail ?? '').trim().split('\n').pop()}`, tone: 'fail' };
+  return { text: '', tone: '' };
+}
+
+/**
  * The PR page's bar: one pill per stage, colored by how it came out, the one going, or still to come,
  * and how the run ended. With no run going, each pill is a button that runs that stage again.
  */
@@ -30,7 +49,10 @@ export function relayBar(run) {
   const going = run.status === 'running';
   const head = `<b>${esc(run.label)}</b><span class="rl-when">${going ? 'running' : run.status === 'done' ? 'finished' : 'failed'} · started ${new Date(run.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>`;
   // An older relay writes no progress: say it's running and leave the stages out.
-  if (!p) return `${head}${going ? '' : `<span class="rl-note">${esc(run.tail ?? '')}</span>`}`;
+  const log = going ? '' : '<button type="button" class="rl-log-btn" data-log title="The run\'s output">Log</button>';
+  const ended = relayEnd(run);
+  const msg = ended.text ? `<div class="rl-msg ${ended.tone}">${esc(ended.text)}</div>` : '';
+  if (!p) return `${head}${log}${msg}`;
   // A relay that reports each stage's outcome also has `relay run --only`; an older one would run everything.
   const rerun = !going && p.stages.length > 0;
   // A finished stage whose outcome is at a commit the PR has moved past (relay names it; older relays don't).
@@ -52,6 +74,7 @@ export function relayBar(run) {
   // Status reads the other stages' receipts at the head, so once the head moves it can't go green
   // until they run again there.
   const moved = !going && p.stages.some(old) ? `Head moved to ${short(run.prHead)}: run the out-of-date stages, or relay again` : '';
-  const end = moved || (p.end === 'stop' ? `Stopped: ${p.why ?? ''}` : p.end === 'fail' ? `Failed: ${p.error ?? ''}` : p.end === 'done' ? 'Done' : !going && run.status === 'failed' ? `Ended: ${(run.tail ?? '').split('\n').pop()}` : '');
-  return `${head}<span class="rl-pills">${pills}</span>${end ? `<span class="rl-note" title="${esc(end)}">${esc(end)}</span>` : ''}`;
+  // A short note goes beside the pills; how a run failed or stopped goes on its own line, in full.
+  const note = moved || (p.end === 'done' && !ended.text ? 'Done' : '');
+  return `${head}<span class="rl-pills">${pills}</span>${note ? `<span class="rl-note" title="${esc(note)}">${esc(note)}</span>` : ''}${log}${msg}`;
 }

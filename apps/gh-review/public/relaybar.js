@@ -20,6 +20,28 @@ async function poll() {
   timer = setTimeout(poll, run?.status === 'running' ? 3000 : 15000);
 }
 
+// The run's output, under the bar, fetched again each time it opens. It sits outside the bar so a poll
+// doesn't redraw it away.
+const logBox = document.querySelector('#relaylog');
+async function toggleLog() {
+  if (!logBox.hidden) return void (logBox.hidden = true);
+  logBox.hidden = false;
+  const pre = logBox.querySelector('pre');
+  pre.textContent = 'Loading…';
+  const res = await fetch(`/api/runs/log?url=${encodeURIComponent(url)}&action=relay`)
+    .then((r) => r.json())
+    .catch((err) => ({ error: err.message }));
+  logBox.querySelector('.rl-logpath').textContent = res.log ?? '';
+  pre.textContent = res.error ? `Couldn't read the log: ${res.error}` : res.text || '(no output)';
+  pre.scrollTop = pre.scrollHeight;
+}
+logBox.addEventListener('click', (e) => {
+  if (e.target.closest('[data-close]')) logBox.hidden = true;
+});
+bar.addEventListener('click', (e) => {
+  if (e.target.closest('[data-log]')) toggleLog();
+});
+
 // A click on a stage runs just that stage again. relay posts to the PR, so it only starts on a click.
 bar.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-rerun]');
