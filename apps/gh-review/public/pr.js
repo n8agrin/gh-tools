@@ -1325,37 +1325,49 @@ const LANG = {
 };
 const langOf = (path) => (/(^|\/)Makefile$/.test(path) ? 'makefile' : LANG[path.split('.').pop().toLowerCase()]);
 
-// highlight.js returns one HTML string; cut it per line, closing and reopening spans that cross a line break.
-function splitLines(html) {
-  const out = [];
-  const open = [];
-  let cur = '';
-  for (const m of html.matchAll(/(<span[^>]*>)|(<\/span>)|(\n)|([^<\n]+)/g)) {
-    if (m[1]) open.push(m[1]), (cur += m[1]);
-    else if (m[2]) open.pop(), (cur += '</span>');
-    else if (m[3]) out.push(cur + '</span>'.repeat(open.length)), (cur = open.join(''));
-    else cur += m[4];
-  }
-  out.push(cur);
-  return out;
+// Diffs are highlighted by Shiki, VS Code's TextMate grammars, loaded on first use. highlight.js (still used for
+// snippets) loses its place in TypeScript: an apostrophe in a comment inside a parameter's type turned the rest
+// of the file into a string.
+const SHIKI = 'https://esm.sh/shiki@4.6.1';
+const SHIKI_LANG = {
+  ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'tsx', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx',
+  json: 'json', css: 'css', scss: 'scss', less: 'less', html: 'html', xml: 'xml', svg: 'xml', md: 'markdown', mdx: 'mdx', py: 'python', rb: 'ruby',
+  go: 'go', rs: 'rust', java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift', sql: 'sql', sh: 'shellscript', bash: 'shellscript', zsh: 'shellscript',
+  yml: 'yaml', yaml: 'yaml', toml: 'toml', ini: 'ini', php: 'php', c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cs: 'csharp', graphql: 'graphql', gql: 'graphql',
+  lua: 'lua', mk: 'makefile', prisma: 'prisma', tf: 'hcl', vue: 'vue', svelte: 'svelte',
+};
+const shikiLang = (path) => (/(^|\/)Makefile$/.test(path) ? 'makefile' : /(^|\/)Dockerfile$/.test(path) ? 'docker' : SHIKI_LANG[path.split('.').pop().toLowerCase()]);
+const THEMES = { light: 'github-light', dark: 'github-dark' };
+let shiki = null;
+const highlighter = () => (shiki ??= import(SHIKI).then((m) => m.createHighlighter({ themes: Object.values(THEMES), langs: [] })));
+
+// One HTML string per line of code. Each token carries both themes' colors as CSS variables, and pr.css picks one;
+// a token in the theme's plain text color gets no span, so it takes the page's own.
+async function shikiLines(code, lang) {
+  const hl = await highlighter();
+  if (!hl.getLoadedLanguages().includes(lang)) await hl.loadLanguage(lang);
+  const plain = Object.values(THEMES).map((t) => hl.getTheme(t).fg.toLowerCase());
+  const { tokens } = hl.codeToTokens(code, { lang, themes: THEMES, defaultColor: false });
+  const style = (st) => Object.entries(st ?? {}).filter(([k, v]) => /^--shiki-[a-z-]+$/.test(k) && /^[#\w ]+$/.test(v)).map(([k, v]) => `${k}:${v}`).join(';');
+  const isPlain = (st) => !st || (String(st['--shiki-light']).toLowerCase() === plain[0] && String(st['--shiki-dark']).toLowerCase() === plain[1] && Object.keys(st).length === 2);
+  return tokens.map((line) => line.map((t) => (isPlain(t.htmlStyle) ? esc(t.content) : `<span class="tok" style="${style(t.htmlStyle)}">${esc(t.content)}</span>`)).join(''));
 }
 
 // Each side of a hunk is highlighted as one block, so strings and comments that span lines color right.
-// Context lines take the new side's colors. Returns one HTML string per line, or null to fall back to plain text.
-function highlightHunk(h, lang) {
-  if (!lang || !window.hljs?.getLanguage(lang)) return null;
-  const side = (skip) => {
-    const idx = h.lines.map((l, i) => (l[0] === skip ? -1 : i)).filter((i) => i >= 0);
-    try {
-      const lines = splitLines(window.hljs.highlight(idx.map((i) => h.lines[i][3]).join('\n'), { language: lang, ignoreIllegals: true }).value);
-      return new Map(idx.map((i, k) => [i, lines[k]]));
-    } catch {
-      return new Map();
-    }
-  };
-  const oldSide = side('+');
-  const newSide = side('-');
-  return h.lines.map((l, i) => (l[0] === '-' ? oldSide.get(i) : newSide.get(i)) ?? esc(l[3]));
+// Context lines take the new side's colors. Sets each hunk's html, one string per line.
+async function highlightFile(f, lang) {
+  await Promise.all(
+    f.hunks.map(async (h) => {
+      const side = async (skip) => {
+        const idx = h.lines.map((l, i) => (l[0] === skip ? -1 : i)).filter((i) => i >= 0);
+        if (!idx.length) return new Map();
+        const lines = await shikiLines(idx.map((i) => h.lines[i][3]).join('\n'), lang);
+        return new Map(idx.map((i, k) => [i, lines[k]]));
+      };
+      const [oldSide, newSide] = await Promise.all([side('+'), side('-')]);
+      h.html = h.lines.map((l, i) => (l[0] === '-' ? oldSide.get(i) : newSide.get(i)) ?? esc(l[3]));
+    }),
+  );
 }
 
 // ——— Everyone else's comments, read from GitHub ———
@@ -1790,7 +1802,12 @@ function diffHtml(path, notes) {
       })
       .join('');
   };
-  const lang = langOf(path);
+  // Plain text until Shiki has colored the file, then once more with colors.
+  const lang = shikiLang(path);
+  if (lang && f.lang !== lang) {
+    f.lang = lang;
+    highlightFile(f, lang).then(() => state.cur === path && render(), () => {});
+  }
   let shown = 0;
   const one = oneSided(f);
   const split = state.split && !one;
@@ -1798,7 +1815,6 @@ function diffHtml(path, notes) {
   const side = one ? (f.hunks[0].lines[0][0] === '+' ? 'added' : 'deleted') : '';
   const parts = f.hunks.map((h, i) => {
     if (shown >= MAX_LINES) return '';
-    if ((!h.html && window.hljs) || h.lang !== lang) (h.html = highlightHunk(h, lang)), (h.lang = lang);
     const lines = h.lines.slice(0, MAX_LINES - shown).map((l, k) => [...l.slice(0, 4), h.html?.[k] ?? esc(l[3])]);
     shown += lines.length;
     const rows = split ? splitRows(lines, noteAt, path) : lines

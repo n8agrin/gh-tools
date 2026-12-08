@@ -428,6 +428,12 @@ footer .ks > span { display: flex; gap: 3px; align-items: center; }
 .hljs-type, .hljs-title.class_, .hljs-built_in, .hljs-params, .hljs-variable.language_ { color: var(--hl-type); }
 .hljs-variable, .hljs-template-variable, .hljs-property { color: var(--hl-var); }
 .hljs-name, .hljs-tag, .hljs-selector-pseudo { color: var(--hl-tag); }
+/* Shiki's tokens in the diff carry both GitHub themes' colors; the page's theme picks one. */
+.tok { color: var(--shiki-light); font-style: var(--shiki-light-font-style, normal); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tok { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style, normal); }
+}
+:root[data-theme="dark"] .tok { color: var(--shiki-dark); font-style: var(--shiki-dark-font-style, normal); }
 .hljs-addition { color: var(--add); }
 .hljs-deletion { color: var(--del); }
 
