@@ -567,7 +567,7 @@ function sidebar(m) {
     .sort((a, b) => m.order.indexOf(a.path) - m.order.indexOf(b.path) || a.line - b.line)
     .map((c) => `<button class="cj" type="button" data-jump="${c.id}" title="${esc(c.text)}"><span class="cf">${esc(shortName(c.path))}:${c.line}</span><span class="cx">${esc(firstLine(c.text))}</span></button>`)
     .join('');
-  html += `</nav><div class="subbox">${list ? `<div class="clist">${list}</div>` : ''}<span class="sbt"><span>${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${n ? '<span class="faint">not posted yet</span>' : ''}</span><button class="btn ${n ? 'primary' : ''}" type="button" id="open-submit">Submit review<kbd>⇧S</kbd></button></div>`;
+  html += `</nav><div class="subbox">${list ? `<div class="clist">${list}</div>` : ''}<span class="sbt"><span>${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${n ? '<span class="faint">not posted yet</span>' : ''}</span>${state.cur === 'submit' ? `<button class="btn primary" type="button" id="side-submit" ${state.submitting ? 'disabled' : ''}>${state.submitting ? 'Posting…' : esc(submitLabel())}<kbd>⌘⏎</kbd></button>` : `<button class="btn ${n ? 'primary' : ''}" type="button" id="open-submit">Submit review<kbd>⇧S</kbd></button>`}</div>`;
   return html;
 }
 
@@ -870,7 +870,16 @@ function feedbackItems(m) {
 const inReview = (x) => state.comments.find((c) => c.path === x.file && c.from === noteKey(x));
 // A note on a file the diff doesn't touch can't sit on a line, so it goes in the review's summary instead.
 const inSummary = (x) => !!x.note && state.summary.includes(x.note);
-const inEither = (x) => inReview(x) || inSummary(x);
+const inEither = (x) => inReview(x) || inSummary(x) || posted(x);
+// A note already in a review you submitted: your GitHub comment, on its file or in a review's summary, that carries its text.
+// Matching the text, not a local record, catches reviews sent from another browser too. An edit before submitting breaks the match.
+function posted(x) {
+  const g = state.gh;
+  if (!g || !x.note) return null;
+  const mine = (c) => !me() || c.user === me();
+  return g.lines.find((c) => mine(c) && c.path === x.file && c.body.includes(x.note)) ?? g.reviews.find((r) => mine(r) && r.body.includes(x.note)) ?? null;
+}
+const postedBtn = (c) => `<a class="link nadd" href="${esc(c.url)}" title="Already in a review you submitted. Opens it on GitHub">Posted ✓</a>`;
 
 // The changed line nearest the note's own, since a review comment has to sit on a line in the diff.
 function diffLine(path, want) {
@@ -932,16 +941,21 @@ function feedbackSection(m, steps) {
   const pending = !h && !rv && (pendingBody(steps.relay) || pendingBody(steps.check));
   if (!items.length && !h && !rv && !pending) return '';
   const added = items.filter(inEither).length;
+  const sent = items.filter(posted).length;
+  const tally = [added - sent && `${added - sent} in your review`, sent && `${sent} posted`].filter(Boolean).join(' · ');
   const issues = sameIssue(items);
   const kinds = Object.keys(FB_ORDER).filter((k) => items.some((x) => x.kind === k));
   if (state.fbKind && !kinds.includes(state.fbKind)) state.fbKind = null;
   const hide = fbHide();
   const row = (x) => {
     const i = items.indexOf(x);
-    const done = inReview(x);
-    const summed = !done && inSummary(x);
-    if ((done || summed) && hide) return '';
-    const btn = done
+    const sent = posted(x);
+    const done = !sent && inReview(x);
+    const summed = !sent && !done && inSummary(x);
+    if ((sent || done || summed) && hide) return '';
+    const btn = sent
+      ? postedBtn(sent)
+      : done
       ? `<button class="link nadd" type="button" data-jump="${done.id}" title="Open it in your pending review">In your review ✓</button>`
       : summed
       ? `<button class="link nadd" type="button" data-open-submit title="It's in your review's summary, since its file isn't in the diff">In your summary ✓</button>`
@@ -954,11 +968,11 @@ function feedbackSection(m, steps) {
     } else if (g) chip = `<span class="fsame" title="${esc(g.bug.note)}">Same issue as the bug</span>`;
     // Where the comment will land, when the note's own line isn't in the diff.
     const l = state.diff && diffLine(x.file, lineOf(x));
-    const place = done || summed ? '' : l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}, the nearest changed line</span>` : state.diff && !l ? '<span class="fplace">Not in the diff, so it goes in the summary</span>' : '';
+    const place = sent || done || summed ? '' : l && l[2] !== lineOf(x) ? `<span class="fplace">Goes on line ${l[2]}, the nearest changed line</span>` : state.diff && !l ? '<span class="fplace">Not in the diff, so it goes in the summary</span>' : '';
     const tone = x.kind === 'finding' && x.color === 'red' ? ' red' : '';
     // relay's reasoning is there when you want it, folded so the list stays a list.
     const why = !x.scenario ? '' : isSev(x) ? `<details class="fwhy"><summary>Why this was flagged</summary><p>${t(x.scenario)}</p>${x.instances?.length ? `<p class="faint">Also at ${x.instances.map((w) => whereLink(w, m.r?.headSha)).join(', ')}</p>` : ''}</details>` : `<p class="why">${t(x.scenario)}</p>`;
-    return `<div class="fb${done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${why}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
+    return `<div class="fb${sent || done || summed ? ' added' : ''}"><span class="fk k-${x.kind}${tone}">AI · ${FB_CHIP[x.kind]}</span><div class="fx"><p>${t(x.note)}</p>${why}<span class="fl">${whereLink(`${x.file}${x.lines ? `:${x.lines}` : ''}`, m.r?.headSha)}${chip}${rateBtns(x)}</span></div><span class="fa">${btn}${place}</span></div>`;
   };
   const groups = kinds
     .filter((k) => !state.fbKind || state.fbKind === k)
@@ -975,9 +989,9 @@ function feedbackSection(m, steps) {
   if (pending) body += pending;
   if (items.length) {
     const chip = (k, label, n) => `<button type="button" class="fchip${(state.fbKind ?? null) === k ? ' on' : ''}${k ? ` k-${k}` : ''}" data-fb-kind="${k ?? ''}" aria-pressed="${(state.fbKind ?? null) === k}">${label} ${n}</button>`;
-    body += `<div class="fbar"><div class="fchips" role="group" aria-label="Show notes of one kind">${chip(null, 'All', items.length)}${kinds.map((k) => chip(k, FB_CHIP[k], items.filter((x) => x.kind === k).length)).join('')}</div><label class="fhide"><input type="checkbox" id="fb-hide" ${hide ? 'checked' : ''}>Hide what's in your review</label></div>`;
+    body += `<div class="fbar"><div class="fchips" role="group" aria-label="Show notes of one kind">${chip(null, 'All', items.length)}${kinds.map((k) => chip(k, FB_CHIP[k], items.filter((x) => x.kind === k).length)).join('')}</div><label class="fhide"><input type="checkbox" id="fb-hide" ${hide ? 'checked' : ''}>Hide added and posted</label></div>`;
   }
-  body += groups ? `<div class="fbs">${groups}</div>` : rv && !items.length ? '' : items.length ? `<p class="faint">${hide && added ? 'Everything here is in your review.' : 'Nothing of this kind.'}</p>` : '<p class="faint">Nothing to send the author.</p>';
+  body += groups ? `<div class="fbs">${groups}</div>` : rv && !items.length ? '' : items.length ? `<p class="faint">${hide && added ? 'Everything here is in your review or posted.' : 'Nothing of this kind.'}</p>` : '<p class="faint">Nothing to send the author.</p>';
   const extra = [];
   if (h?.already_said?.length) extra.push(`<details><summary>Already raised on the PR, so left out (${h.already_said.length})</summary><ul>${h.already_said.map((x) => `<li>${t(x)}</li>`).join('')}</ul></details>`);
   if (h?.dropped?.length) extra.push(`<details><summary>Dropped by the skeptic (${h.dropped.length})</summary><ul>${h.dropped.map((x) => `<li>${t(x.note)} <span class="faint">${esc(shortName(x.file))}:${esc(String(x.lines).split('-')[0])} · ${t(x.reason)}</span></li>`).join('')}</ul></details>`);
@@ -996,9 +1010,9 @@ function feedbackSection(m, steps) {
     // What the refuter took out of the guide's notes, one click away so a wrong drop can be caught.
     const gone = doneOutput(steps, 'guide')?.dropped ?? [];
     if (gone.length) body += `<details class="fwhy"><summary>The refuter dropped ${plural(gone.length, 'Verify or Untested note')}</summary>${gone.map((x) => `<p>${t(x.note)} ${whereLink(`${x.file}:${x.lines}`, m.r?.headSha)} <span class="faint">${t(x.reason)}</span></p>`).join('')}</details>`;
-    return bsec('feedback', 'Findings', `<div class="huntb">${body}${foot}</div>`, `<span class="sub">${counts || 'none'}${added ? ` · ${added} in your review` : ''}</span>`);
+    return bsec('feedback', 'Findings', `<div class="huntb">${body}${foot}</div>`, `<span class="sub">${counts || 'none'}${tally ? ` · ${tally}` : ''}</span>`);
   }
-  const head = `${h ? `<span class="sig c-${tone}"><i></i>${esc(word)}</span>` : ''}<span class="sub">${plural(items.length, 'note')}${same ? ` · ${same} about the same issue` : ''}${added ? ` · ${added} in your review` : ''}</span>`;
+  const head = `${h ? `<span class="sig c-${tone}"><i></i>${esc(word)}</span>` : ''}<span class="sub">${plural(items.length, 'note')}${same ? ` · ${same} about the same issue` : ''}${tally ? ` · ${tally}` : ''}</span>`;
   return bsec('feedback', 'Feedback for the author', `<div class="huntb">${body}${extra.join('')}${foot}</div>`, head);
 }
 
@@ -1152,7 +1166,7 @@ async function postFindings(k) {
   else (bh.run = res.run), bh.picked.clear(), status(`Posted ${plural(ids.length, 'finding')} to GitHub`);
   render();
   // GitHub's comments on the page pick up the new review.
-  fetch(`/api/comments?url=${encodeURIComponent(url)}`).then((r) => (r.ok ? r.json() : null)).then((g) => g?.lines && ((state.gh = g), render())).catch(() => {});
+  loadGh();
 }
 
 // ——— One file ———
@@ -1351,6 +1365,9 @@ function setSummary(text) {
 // Where a summary note points, as a GitHub link at the PR's head.
 const whereMd = (x) => `[\`${shortName(x.file)}${x.lines ? `:${x.lines}` : ''}\`](https://github.com/${owner}/${name}/blob/${state.pr.headSha}/${x.file}${x.lines ? `#L${String(x.lines).replace('-', '-L')}` : ''})`;
 
+// Everyone's comments on the PR. They only add to the page, so a failure just leaves them out.
+const loadGh = () => fetch(`/api/comments?url=${encodeURIComponent(url)}`).then((r) => (r.ok ? r.json() : null)).then((g) => g?.lines && ((state.gh = g), render())).catch(() => {});
+
 function saveComments() {
   localStorage.setItem(COMMENTS_KEY, JSON.stringify(state.comments));
 }
@@ -1390,6 +1407,8 @@ const fromNote = (path, line, key) => state.comments.find((c) => c.path === path
 
 // A Taste or Check callout under a diff line can become a pending comment on that line, which you edit before it goes in.
 function noteBtn(path, line, x) {
+  const sent = posted({ ...x, file: path });
+  if (sent) return postedBtn(sent);
   const added = fromNote(path, line, noteKey(x));
   if (added) return `<button class="link nadd" type="button" data-jump="${added.id}" title="Already a pending comment on line ${line}">In your review ✓</button>`;
   // Add puts the note in your review as written; Comment opens it on the line for you to edit first.
@@ -1474,22 +1493,41 @@ function openSubmit() {
 }
 
 const VERDICTS = [['COMMENT', 'Comment'], ['APPROVE', 'Approve'], ['REQUEST_CHANGES', 'Request changes']];
+const submitLabel = () => ({ COMMENT: 'Submit comments', APPROVE: 'Approve', REQUEST_CHANGES: 'Request changes' })[state.verdict];
+// A pending comment GitHub already has word for word, from a review you sent before.
+const alreadyPosted = (c) => (state.gh?.lines ?? []).find((g) => (!me() || g.user === me()) && g.path === c.path && g.body.trim() === c.text.trim());
+
+// One line that says what pressing the button sends.
+function sendsLine() {
+  const what = [state.comments.length && plural(state.comments.length, 'line comment'), state.summary.trim() && 'your summary'].filter(Boolean).join(' and ');
+  const kind = VERDICTS.find(([k]) => k === state.verdict)[1].toLowerCase();
+  if (what) return `Sends ${what} to #${number} as one ${kind} review. Nothing goes until you press ${submitLabel()}.`;
+  return state.verdict === 'APPROVE' ? `Approves #${number} with no comments when you press Approve.` : 'Nothing to send yet: write a summary or add a line comment.';
+}
 
 function submitView() {
   const n = state.comments.length;
   // GitHub doesn't let you approve or request changes on your own PR.
   if (state.pr.mine) state.verdict = 'COMMENT';
-  const verdicts = VERDICTS.filter(([k]) => !state.pr.mine || k === 'COMMENT').map(([k, label]) => `<button type="button" data-verdict="${k}" class="${state.verdict === k ? 'on' : ''}">${label}</button>`).join('');
+  const verdicts = state.pr.mine
+    ? '<span class="why">It\'s your PR, so GitHub takes comments only, not an approval.</span>'
+    : `<span class="seg3 verdicts">${VERDICTS.map(([k, label]) => `<button type="button" data-verdict="${k}" class="${state.verdict === k ? 'on' : ''}">${label}</button>`).join('')}</span>`;
   const files = [...new Set(state.comments.map((c) => c.path))];
+  // The AI marker shows as a tag here; the text that posts still opens with it.
+  const shown = (text) => {
+    const m = text.match(/^\*\*\[(AI finding[^\]]*)\]\*\*\s*/);
+    return `${m ? `<span class="aitag">${esc(m[1])}</span>` : ''}${esc(m ? text.slice(m[0].length) : text)}`;
+  };
+  const dup = state.comments.filter(alreadyPosted).length;
   const groups = files
-    .map((p) => `<div class="pg"><a href="#" class="pgn" data-open="${esc(p)}">${esc(shortName(p))}</a>${state.comments.filter((c) => c.path === p).sort((a, b) => a.line - b.line).map((c) => `<div class="pc"><span class="pl">${c.side === 'LEFT' ? 'old ' : ''}line ${c.line}</span><span class="pt2">${esc(c.text)}</span><button class="link" type="button" data-del="${c.id}">Delete</button></div>`).join('')}</div>`)
+    .map((p) => `<div class="pg"><a href="#" class="pgn" data-open="${esc(p)}">${esc(shortName(p))}</a>${state.comments.filter((c) => c.path === p).sort((a, b) => a.line - b.line).map((c) => `<div class="pc${alreadyPosted(c) ? ' dup' : ''}"><span class="pl">${c.side === 'LEFT' ? 'old ' : ''}line ${c.line}</span><span class="pt2">${alreadyPosted(c) ? '<span class="flag">Already posted on GitHub. Delete it, or it posts twice.</span>\n' : ''}${shown(c.text)}</span><span class="pca"><button class="link" type="button" data-edit="${c.id}">Edit</button><button class="link" type="button" data-del="${c.id}">Delete</button></span></div>`).join('')}</div>`)
     .join('');
-  const label = { COMMENT: 'Submit comments', APPROVE: 'Approve', REQUEST_CHANGES: 'Request changes' }[state.verdict];
+  const label = submitLabel();
   const moved = n && state.comments.some((c) => c.sha && c.sha !== state.pr.headSha) ? `<p class="flag">Some comments were written on an older version of this PR. GitHub may reject lines that moved.</p>` : '';
-  return `<div class="submit"><div class="head"><h1>Submit review</h1><span class="why">Posts to GitHub as one review on #${number}. Nothing is sent until you press ${esc(label)}.</span></div>
-    <span class="seg3 verdicts">${verdicts}</span>
+  return `<div class="submit"><div class="head"><h1>Submit review</h1><span class="why" id="sends">${esc(sendsLine())}</span>${state.pr.mine ? verdicts : ''}</div>
+    ${state.pr.mine ? '' : verdicts}
     <textarea id="summary" rows="4" placeholder="Summary for the author${state.verdict === 'REQUEST_CHANGES' ? ' (needed to request changes)' : ' (optional)'}">${esc(state.summary)}</textarea>
-    <div class="plist"><span class="kicker">${n ? plural(n, 'pending comment') : 'No pending comments'}</span>${groups || '<p class="why">No line comments yet. Click + next to any diff line to add one.</p>'}</div>
+    <div class="plist"><span class="kicker">${n ? plural(n, 'line comment') : 'No line comments'}${dup ? ` · ${dup} already posted` : ''}</span>${groups || '<p class="why">No line comments yet. Click + next to any diff line to add one.</p>'}</div>
     ${moved}${state.submitError ? `<p class="flag">${esc(state.submitError)}</p>` : ''}
     <span class="sacts"><button class="btn primary" type="button" id="submit-review" ${state.submitting ? 'disabled' : ''}>${state.submitting ? 'Posting…' : esc(label)}<kbd>⌘⏎</kbd></button><button class="btn" type="button" id="sub-back">Keep reviewing</button></span></div>`;
 }
@@ -1510,6 +1548,10 @@ async function submitReview() {
   if (res.error) return (state.submitError = `GitHub didn't take it: ${res.error}`), render();
   const word = VERDICTS.find(([k]) => k === state.verdict)[1];
   status(`Posted your review to GitHub · ${word} · ${plural(comments.length, 'line comment')}`);
+  // Until GitHub's copy comes back, what was just sent counts as posted, so its notes don't offer Add to review again.
+  const link = res.url ?? url;
+  if (state.gh) state.gh = { ...state.gh, lines: [...state.gh.lines, ...comments.map((c) => ({ ...c, user: me(), url: link, replyTo: null }))], reviews: body ? [...state.gh.reviews, { user: me(), body, url: link }] : state.gh.reviews };
+  loadGh();
   state.comments = [];
   setSummary('');
   saveComments();
@@ -1847,8 +1889,7 @@ async function load() {
     ($('#back').href = home()), ($('#back').textContent = `← ${name}`), ($('#back').title = `Back to ${name} (esc)`);
   }
   render();
-  // Everyone's comments only add to the page, so a failure just leaves them out.
-  fetch(`/api/comments?url=${encodeURIComponent(url)}`).then((r) => (r.ok ? r.json() : null)).then((g) => g?.lines && ((state.gh = g), render())).catch(() => {});
+  loadGh();
   fetch(`/api/ratings?url=${encodeURIComponent(url)}`).then((r) => (r.ok ? r.json() : null)).then((x) => x && !x.error && ((state.ratings = x), render())).catch(() => {});
   // The diff is usually wanted a few seconds later, so fetch it now.
   if (state.pr) loadDiff();
@@ -2148,6 +2189,7 @@ drawFont();
 $('#side').addEventListener('click', (e) => {
   if (e.target.id === 'show-routine') return (state.showRoutine = true), render();
   if (e.target.closest('#open-submit, [data-open-submit]')) return openSubmit();
+  if (e.target.closest('#side-submit')) return submitReview();
   const jump = e.target.closest('[data-jump]');
   if (jump) return jumpToComment(Number(jump.dataset.jump));
   const box = e.target.closest('[data-tick]');
@@ -2232,7 +2274,10 @@ $('#page').addEventListener('click', (e) => {
   const edit = e.target.closest('[data-edit]');
   if (edit) {
     const c = state.comments.find((x) => x.id === Number(edit.dataset.edit));
-    return c && openDraft(c.path, c.side, c.line, c.code, c.text, c.id);
+    if (!c) return;
+    // From the submit step, the box opens on the comment's own line in its file.
+    if (state.cur !== c.path) (state.cur = c.path), loadDiff();
+    return openDraft(c.path, c.side, c.line, c.code, c.text, c.id);
   }
   const verdict = e.target.closest('[data-verdict]');
   if (verdict) return (state.verdict = verdict.dataset.verdict), (state.submitError = null), render();
@@ -2288,7 +2333,7 @@ $('#page').addEventListener('mouseover', (e) => {
 
 $('#page').addEventListener('input', (e) => {
   if (e.target.id === 'draft' && state.draft) state.draft.text = e.target.value;
-  if (e.target.id === 'summary') setSummary(e.target.value);
+  if (e.target.id === 'summary') (setSummary(e.target.value), $('#sends') && ($('#sends').textContent = sendsLine()));
   if (e.target.id === 'fu-title' && state.fu) state.fu.title = e.target.value;
   if (e.target.id === 'fu-body' && state.fu) state.fu.body = e.target.value;
 });
