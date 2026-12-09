@@ -135,6 +135,25 @@ interface ClaudeOptions {
   edits?: boolean;
   note?: string;
   minutes: number;
+  /** Adds what this call spent (claude -p's total_cost_usd), so a step with a skeptic pass counts both. */
+  spent?: Spent;
+}
+
+/** A step's running total, in dollars. */
+export interface Spent {
+  usd: number;
+  /** Whether anything reported a cost; a command check that doesn't leaves the step's cost unknown. */
+  known: boolean;
+}
+
+export const newSpent = (): Spent => ({ usd: 0, known: false });
+
+/** Adds a reported cost to the step's total. Non-numbers are ignored. */
+export function addCost(spent: Spent | undefined, usd: unknown) {
+  const n = Number(usd);
+  if (!spent || usd == null || !Number.isFinite(n)) return;
+  spent.usd += n;
+  spent.known = true;
 }
 
 /** One `claude -p` run with the read-only setup. Returns the parsed --output-format json result. */
@@ -152,6 +171,7 @@ async function claude(prompt: string, o: ClaudeOptions): Promise<any> {
   } catch {
     throw new Error((r.err || r.out).trim().slice(-2000) || `claude exited ${r.code}`);
   }
+  addCost(o.spent, res.total_cost_usd);
   if (res.is_error) throw new Error(String(res.result ?? res.subtype ?? 'claude reported an error'));
   return res;
 }
@@ -159,7 +179,7 @@ async function claude(prompt: string, o: ClaudeOptions): Promise<any> {
 // Check and Taste run on every PR, so they're told what's already been said there and skip it.
 const HEARS_SAID = new Set(['check', 'taste']);
 
-async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = '', onErr?: (soFar: string) => void): Promise<string> {
+async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = '', onErr?: (soFar: string) => void, spent?: Spent): Promise<string> {
   const floor = check.key === 'brief' ? pathFloor(pr.files.map((f) => f.path), red) : [];
   const fill = (s: string) => s.replace(/\{url\}/g, pr.url).replace(/\{repo\}/g, pr.repo).replace(/\{number\}/g, String(pr.number));
   const minutes = check.minutes ?? (check.optional ? 45 : 20);
@@ -173,7 +193,11 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     if (r.timedOut) throw new Error(`timed out after ${minutes} minutes${lastLine(r.err) ? `; last it said: ${lastLine(r.err)}` : ''}`);
     if (r.code !== 0) throw new Error((r.err || r.out).trim().slice(-2000) || `${check.command[0]} exited ${r.code}`);
     // relay prints its receipt; the page reads the findings from it.
-    if (check.key === 'relay') return JSON.stringify(parseRelayReview(r.out));
+    if (check.key === 'relay') {
+      const rv = parseRelayReview(r.out);
+      if (!rv.skipped) addCost(spent, rv.costUsd);
+      return JSON.stringify(rv);
+    }
     return r.out.trim() + (await saveToolFindings(check, pr, findingsFile, reviewId));
   }
   if (!check.prompt) throw new Error(`${check.label} has neither a prompt nor a command in your config.`);
@@ -184,7 +208,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
   const prompt = isFile ? (await Bun.file(appPath(check.prompt)).text()).replace(/\{\{danger\}\}/g, danger) + context(pr) + heard : fill(check.prompt);
   const schema = check.schema ? await Bun.file(appPath(check.schema)).text() : undefined;
   const note = [check.note, findingsFile && findingsNote(findingsFile)].filter(Boolean).join('\n\n') || undefined;
-  const opts = { cwd, worktrees, procs, schema, edits: check.optional || check.findings, note, model: check.model, minutes };
+  const opts = { cwd, worktrees, procs, schema, edits: check.optional || check.findings, note, model: check.model, minutes, spent };
   const res = await claude(prompt, opts);
   if (check.findings) return String(res.result ?? '') + (await saveToolFindings(check, pr, findingsFile, reviewId));
   if (!schema) return String(res.result ?? '');
@@ -200,7 +224,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return (await f.exists()) ? f.text() : null;
     };
     const ask = async (text: string) => {
-      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, spent, schema: verifySchema, minutes: 15 });
       return v.structured_output ?? JSON.parse(v.result);
     };
     try {
@@ -218,7 +242,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return (await f.exists()) ? f.text() : null;
     };
     const ask = async (text: string) => {
-      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, model: check.model, minutes: 10 });
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, spent, schema: verifySchema, model: check.model, minutes: 10 });
       return v.structured_output ?? JSON.parse(v.result);
     };
     try {
@@ -237,7 +261,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     return r.code === 0 ? r.out : null;
   };
   const ask = async (findings: string) => {
-    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, spent, schema: verifySchema, minutes: 15 });
     return v.structured_output ?? JSON.parse(v.result);
   };
   try {
@@ -313,7 +337,7 @@ export async function startReview(url: string, extras: string[], only: string[] 
   if (!checks.length) throw new Error(`None of ${only.join(', ')} is a check in your config.`);
   const fresh = (c: Check): ReviewStep => ({ key: c.key, label: c.label, status: 'queued' });
   // A check the config no longer has (the merge call the brief replaced) isn't carried forward.
-  const kept = (base?.steps ?? []).filter((x) => x.key !== 'gate' && x.key !== 'worktree' && config.checks.some((c) => c.key === x.key)).map((x) => (only.includes(x.key) ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined } : { ...x }));
+  const kept = (base?.steps ?? []).filter((x) => x.key !== 'gate' && x.key !== 'worktree' && config.checks.some((c) => c.key === x.key)).map((x) => (only.includes(x.key) ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined, costUsd: undefined } : { ...x, costUsd: undefined }));
   const steps: ReviewStep[] = [
     { key: 'gate', label: 'Bug pass', status: 'queued' },
     { key: 'worktree', label: 'Worktree', status: 'queued' },
@@ -384,6 +408,8 @@ export async function startReview(url: string, extras: string[], only: string[] 
         if (c.needsInPR && !existsSync(join(dir, c.needsInPR)))
           return set(c.key, { status: 'skipped', output: `This PR's branch doesn't have ${c.needsInPR} yet. Rebasing it on its base branch may bring it in.` });
         set(c.key, { status: 'running', startedAt: now() });
+        const spent = newSpent();
+        const cost = () => (spent.known ? { costUsd: spent.usd } : {});
         try {
           // A command step's latest stderr line shows on the running step, so a long one visibly moves.
           const onErr = (soFar: string) => {
@@ -392,12 +418,12 @@ export async function startReview(url: string, extras: string[], only: string[] 
             sc.said = line;
             set(c.key, { output: line });
           };
-          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said, onErr);
+          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said, onErr, spent);
           if (sc.stopped) return ctl.mark(c.key);
-          set(c.key, { status: 'done', endedAt: now(), output });
+          set(c.key, { status: 'done', endedAt: now(), output, ...cost() });
         } catch (e) {
           if (sc.stopped) return ctl.mark(c.key);
-          set(c.key, { status: 'failed', endedAt: now(), output: (e as Error).message });
+          set(c.key, { status: 'failed', endedAt: now(), output: (e as Error).message, ...cost() });
         }
       }),
     );

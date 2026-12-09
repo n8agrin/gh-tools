@@ -114,3 +114,19 @@ test('finding ratings: one per note, re-rating replaces, clearing removes, stats
     { source: 'taste', category: 'duplicate', useful: 1, noise: 0 },
   ]);
 });
+
+test('a step keeps what it spent, and a step with no known cost has none', async () => {
+  const { addCost, newSpent } = await import('../src/review');
+  const spent = newSpent();
+  addCost(spent, undefined);
+  expect(spent.known).toBe(false);
+  addCost(spent, 0.4);
+  addCost(spent, '0.25');
+  addCost(spent, 'n/a');
+  expect(spent).toEqual({ usd: 0.65, known: true });
+  const url = 'https://github.com/a/cost/pull/1';
+  const id = db.createReview(url, 'sha', [{ key: 'brief', label: 'Brief', status: 'done', output: '{}', costUsd: spent.usd }, { key: 'hunt', label: 'Hunt', status: 'done', output: 'x' }]);
+  const steps = db.listReviews(url).find((r) => r.id === id)!.steps;
+  expect(steps[0].costUsd).toBe(0.65);
+  expect('costUsd' in steps[1]).toBe(false);
+});

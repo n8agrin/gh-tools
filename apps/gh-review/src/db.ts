@@ -55,6 +55,7 @@ function open(): Database {
   `);
   // Added after the table: the pid lets a restarted server find a run that's still going.
   if (!db.query<{ name: string }, []>('PRAGMA table_info(runs)').all().some((c) => c.name === 'pid')) db.run('ALTER TABLE runs ADD COLUMN pid INTEGER');
+  if (!db.query<{ name: string }, []>('PRAGMA table_info(review_steps)').all().some((c) => c.name === 'cost_usd')) db.run('ALTER TABLE review_steps ADD COLUMN cost_usd REAL');
   importStateJson(db);
   return db;
 }
@@ -226,6 +227,8 @@ export interface ReviewStep {
   output?: string;
   startedAt?: string;
   endedAt?: string;
+  /** What the step spent, from claude -p's total_cost_usd (every call it made) or relay's receipt. Unset when unknown. */
+  costUsd?: number;
 }
 
 export interface Review {
@@ -251,10 +254,10 @@ export function createReview(prUrl: string, headSha: string, steps: ReviewStep[]
 export function saveStep(reviewId: number, s: ReviewStep) {
   // An upsert rather than REPLACE keeps the rowid, which is the order the steps show in.
   open().run(
-    `INSERT INTO review_steps (review_id, key, label, status, output, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (review_id, key) DO UPDATE SET status = excluded.status, output = excluded.output, started_at = excluded.started_at, ended_at = excluded.ended_at`,
+    `INSERT INTO review_steps (review_id, key, label, status, output, started_at, ended_at, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (review_id, key) DO UPDATE SET status = excluded.status, output = excluded.output, started_at = excluded.started_at, ended_at = excluded.ended_at, cost_usd = excluded.cost_usd`,
     [
-    reviewId, s.key, s.label, s.status, s.output ?? null, s.startedAt ?? null, s.endedAt ?? null,
+    reviewId, s.key, s.label, s.status, s.output ?? null, s.startedAt ?? null, s.endedAt ?? null, s.costUsd ?? null,
     ],
   );
 }
@@ -273,7 +276,7 @@ export function reviewHeads(): { heads: { url: string; headSha: string }[]; runn
 export function listReviews(prUrl: string): Review[] {
   const d = open();
   type Row = { id: number; pr_url: string; head_sha: string; status: Review['status']; started_at: string; ended_at: string | null; error: string | null };
-  type StepRow = { key: string; label: string; status: ReviewStep['status']; output: string | null; started_at: string | null; ended_at: string | null };
+  type StepRow = { key: string; label: string; status: ReviewStep['status']; output: string | null; started_at: string | null; ended_at: string | null; cost_usd: number | null };
   return d
     .query<Row, [string]>('SELECT * FROM reviews WHERE pr_url = ? ORDER BY id DESC')
     .all(prUrl)
@@ -288,7 +291,7 @@ export function listReviews(prUrl: string): Review[] {
       steps: d
         .query<StepRow, [number]>('SELECT * FROM review_steps WHERE review_id = ? ORDER BY rowid')
         .all(r.id)
-        .map((s) => ({ key: s.key, label: s.label, status: s.status, output: s.output ?? undefined, startedAt: s.started_at ?? undefined, endedAt: s.ended_at ?? undefined })),
+        .map((s) => ({ key: s.key, label: s.label, status: s.status, output: s.output ?? undefined, startedAt: s.started_at ?? undefined, endedAt: s.ended_at ?? undefined, ...(s.cost_usd == null ? {} : { costUsd: s.cost_usd }) })),
     }));
 }
 
