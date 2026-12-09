@@ -366,7 +366,8 @@ function renderRail(v) {
 function render() {
   const v = visible();
   const { active, all } = v;
-  if (!all.some((p) => p.url === state.selected)) state.selected = all[0]?.url ?? null;
+  // The first draw comes before the list loads, so an empty list keeps the row the PR page asked for.
+  if (all.length && !all.some((p) => p.url === state.selected)) state.selected = all[0].url;
   // A pick that left the list (done, set aside, filtered out) shouldn't stay picked out of sight.
   state.picked = state.picked.filter((u) => all.some((p) => p.url === u));
 
