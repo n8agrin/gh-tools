@@ -27,7 +27,7 @@ export interface Check {
   hint?: string;
   /** Extra system prompt, for slash commands written for an interactive session. */
   note?: string;
-  /** Which Claude model runs it, like sonnet. Defaults to whatever claude -p uses. */
+  /** Which Claude model runs it, like sonnet. Defaults to the config's `model`, else whatever claude -p uses. */
   model?: string;
   /** Left out on your own PRs, like Signal, which only answers whether to approve. */
   skipOnMine?: boolean;
@@ -78,9 +78,14 @@ export interface Relay {
   auto?: RelayAuto;
   /** Set to false to keep Check and Taste as the bug hunt on other people's PRs instead of relay's read-only reviewer. */
   review?: boolean;
+  /** The Claude model for every relay run started here, like sonnet: `--model` on relay review, $RELAY_MODEL on relay run.
+   * Defaults to agent.model in your relay.yaml, else Claude Code's. */
+  model?: string;
 }
 
 export interface Config {
+  /** The Claude model for every review check that doesn't name its own, like sonnet. Defaults to whatever claude -p uses. */
+  model?: string;
   /** Where your clone of each repo lives, like {"owner/repo": "~/src/repo"}. Reviews and chats check out worktrees from it. */
   checkouts: Record<string, string>;
   /** A label that means someone already ran a bug pass. */
@@ -147,8 +152,12 @@ export function relayChecks(checks: Check[], relay?: Relay): Check[] {
 /** Read on every call, so edits to the file apply without a restart. */
 export async function loadConfig(): Promise<Config> {
   const c: Config = await Bun.file(configFile()).json();
-  return { ...c, checks: relayChecks(upgradeChecks(c.checks ?? []), c.relay) };
+  return { ...c, checks: withModel(relayChecks(upgradeChecks(c.checks ?? []), c.relay), c.model) };
 }
+
+/** Gives each Claude check without a model of its own the config's `model`. A command check picks its own. */
+export const withModel = (checks: Check[], model?: string): Check[] =>
+  model ? checks.map((c) => (c.command || c.model ? c : { ...c, model })) : checks;
 
 /** What the pages need from your config. */
 export async function pageConfig() {

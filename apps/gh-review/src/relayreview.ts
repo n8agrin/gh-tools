@@ -35,7 +35,7 @@ export function relayReviewCheck(relay: Relay): Check {
   return {
     key: 'relay',
     label: 'relay review',
-    command: [bin, 'review', '--repo', '{repo}', '--dry-run', '--json', '--force', '{number}'],
+    command: [bin, 'review', '--repo', '{repo}', '--dry-run', '--json', '--force', ...(relay.model ? ['--model', relay.model] : []), '{number}'],
     // Your own PRs get relay's whole pipeline from the board, which posts its findings on the PR.
     skipOnMine: true,
     minutes: 30,

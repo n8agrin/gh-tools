@@ -41,6 +41,7 @@ Your settings live in `~/.gh-review/config.json`, outside the repo. Without one 
 
 - `checkouts`: your clone of each repo, like `{"owner/repo": "~/src/repo"}`. Run review and chat need one, and each run gets its own worktree from it, so several PRs from one repo can be checked out at once.
 - `checks`: the steps Run review runs. See "Your own bug finder" for adding your own.
+- `model`: the Claude model for every check that doesn't set its own `model`, like `"sonnet"`, including the skeptic passes behind Check, Taste and the reading plan. Command checks pick their own. Leave it out to use `claude -p`'s default.
 - `actions`: commands bound to Shift plus a key in the queue.
 - `red`: path patterns that make a PR red whatever the AI says, like `{"match": "^db/migrations/", "why": "migrations"}`.
 - `danger`: areas where a change needs a careful read. Check and the brief are told about them.
@@ -80,6 +81,8 @@ With `relay` in your config, the selected card offers [relay](https://github.com
 ```
 
 While it runs, the card says which stage it's on (`relay · E2E 3/5`), and the PR page shows a bar with every stage, done, going or to come, and how the run ended. relay writes that to the file in `$RELAY_PROGRESS` (relay's `relay run --progress`); an older relay without it just shows running. Each stage is colored by how it came out (relay's receipt status): green clean, yellow findings or stuck, red when it couldn't run, like an e2e box that never booted. A stage whose result is at a commit the PR has since moved past is dashed grey, and the bar says the head moved: Status reads the other stages' receipts at the head, so it can't go green until they run there again. With no run going, click a stage on the PR page to run just that stage again (`relay run --only`, through `$RELAY_ONLY`). relay runs from your checkout of the PR's repo (`checkouts`) when you have one, so an untracked `.relay.yaml` there applies (relay's per-checkout settings) and commits carry that repo's git identity. gh-review checks `relay run -h` for `--only` first and says on the bar to rebuild relay if it's missing, since an older relay would run every stage.
+
+`relay.model` picks the Claude model for every relay run gh-review starts, like `"sonnet"`: the review step gets `--model`, and the Relay button and auto runs get `$RELAY_MODEL`, which a relay from before n8agrin/relay#46 ignores. Without it relay uses `agent.model` from your relay.yaml.
 
 `relay.auto` starts it without the click: `"auto": {"repos": ["owner/repo"]}` (`{}` for every repo). Every `everyMinutes` (default 5) the server looks at your open PRs, drafts included, and starts relay on the ones opened since you turned auto on that have no relay label and were never run from here, oldest first. It keeps at most `atOnce` (default 5) relay runs going, counting runs you started, and starts at most `perDay` (default 10) a day. Each run gets its own worktree and Depot box; relay serializes the git fetches and worktree adds they share. A run that failed isn't retried; the button is still there. PRs you had open before turning it on keep the button. The card says "relay (auto)" while one of these runs.
 

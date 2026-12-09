@@ -162,3 +162,32 @@ test('relay runs from your checkout of the repo, so it reads the .relay.yaml the
     rmSync(checkout, { recursive: true });
   }
 });
+
+test('relay.model reaches relay run as $RELAY_MODEL, and is left unset without it', async () => {
+  const { rmSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { startRelay } = await import('../src/relay');
+  const { listRuns } = await import('../src/actions');
+  const file = join(process.env.GH_REVIEW_HOME!, 'config.json');
+  const pr = { url: 'https://github.com/a/model/pull/1', repo: 'a/model', number: 1, title: 't', author: 'me' } as any;
+  const run = () => listRuns().find((r) => r.prUrl === pr.url)!;
+  const settle = async () => {
+    for (let i = 0; i < 250 && run().status === 'running'; i++) await Bun.sleep(20);
+  };
+  const command = ['sh', '-c', 'echo "model=[$RELAY_MODEL]"', 'run'];
+  const was = process.env.RELAY_MODEL;
+  delete process.env.RELAY_MODEL;
+  try {
+    writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command, model: 'sonnet' } }));
+    await startRelay(pr);
+    await settle();
+    expect(run().tail).toBe('model=[sonnet]');
+    writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { command } }));
+    await startRelay(pr);
+    await settle();
+    expect(run().tail).toBe('model=[]');
+  } finally {
+    rmSync(file);
+    if (was !== undefined) process.env.RELAY_MODEL = was;
+  }
+});

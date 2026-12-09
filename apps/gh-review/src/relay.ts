@@ -35,7 +35,8 @@ export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promis
   const cwd = checkout && existsSync(checkout) ? checkout : undefined;
   return startAction({ key: 'relay', label, command, cwd }, pr, (log) => {
     if (carried) writeFileSync(progressFile(log), carried);
-    return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage };
+    // An older relay ignores $RELAY_MODEL and runs on agent.model from your relay.yaml.
+    return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage, ...(relay.model ? { RELAY_MODEL: relay.model } : {}) };
   });
 }
 

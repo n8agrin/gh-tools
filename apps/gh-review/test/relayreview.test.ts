@@ -47,6 +47,7 @@ test('with relay in the config its reviewer takes Check\'s place and Taste stays
   expect(withRelay[1]).toEqual(relayReviewCheck({ command: ['~/src/relay/relay'] }));
   expect(withRelay[1].command).toEqual(['~/src/relay/relay', 'review', '--repo', '{repo}', '--dry-run', '--json', '--force', '{number}']);
   expect(withRelay[1].skipOnMine).toBe(true);
+  expect(relayReviewCheck({ model: 'sonnet' }).command).toEqual(['relay', 'review', '--repo', '{repo}', '--dry-run', '--json', '--force', '--model', 'sonnet', '{number}']);
   expect(relayChecks(checks, { review: false }).map((c) => c.key)).toEqual(['brief', 'check', 'taste', 'files']);
   // Your own relay check wins over the default one.
   const own = relayChecks([...checks, { key: 'relay', label: 'Mine', command: ['x'] }], {});

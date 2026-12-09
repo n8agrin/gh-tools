@@ -199,7 +199,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return (await f.exists()) ? f.text() : null;
     };
     const ask = async (text: string) => {
-      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, model: check.model, minutes: 15 });
       return v.structured_output ?? JSON.parse(v.result);
     };
     try {
@@ -236,7 +236,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     return r.code === 0 ? r.out : null;
   };
   const ask = async (findings: string) => {
-    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, schema: verifySchema, model: check.model, minutes: 15 });
     return v.structured_output ?? JSON.parse(v.result);
   };
   try {

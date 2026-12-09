@@ -23,6 +23,22 @@ test('reads your config from ~/.gh-review/config.json, actions included', async 
   expect((await loadActions()).map((a) => a.key)).toEqual(['x']);
 });
 
+test('model is the default for every Claude check without its own; command checks keep theirs', async () => {
+  const { withModel } = await import('../src/config');
+  const checks = [
+    { key: 'brief', label: 'Brief', prompt: 'p.md' },
+    { key: 'files', label: 'Files', prompt: 'f.md', model: 'haiku' },
+    { key: 'hunt', label: 'Hunt', command: ['hunt'] },
+  ];
+  expect(withModel(checks, 'sonnet').map((c) => c.model)).toEqual(['sonnet', 'haiku', undefined]);
+  expect(withModel(checks)).toBe(checks);
+  writeFileSync(file, JSON.stringify({ checkouts: {}, model: 'sonnet', checks: [checks[0]], relay: { model: 'sonnet' } }));
+  const c = await loadConfig();
+  // relay's own check passes the model to relay instead.
+  expect(c.checks.map((x) => [x.key, x.model])).toEqual([['brief', 'sonnet'], ['relay', undefined]]);
+  expect(c.checks[1].command).toContain('--model');
+});
+
 test('prompt paths are relative to the app unless absolute or under ~', () => {
   expect(appPath('prompts/check.md')).toEndWith('/apps/gh-review/prompts/check.md');
   expect(appPath('/x/y.md')).toBe('/x/y.md');
