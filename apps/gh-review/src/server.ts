@@ -1,14 +1,16 @@
 // A small local server: serves the page, returns the queue, and does the two things a browser
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
 import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
-import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
+import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
 import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchPulse, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
-import { CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
-import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
+import { CONFIG, configFile, EXAMPLE, expand, loadConfig, noCheckout, pageConfig } from './config';
+import { allChecks, listReviews, optionalChecks, reviewRunning, run, startReview, stopReview } from './review';
+import { sweepWorktrees } from './worktrees';
 import { autoLimits, autoPick, headKey, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
@@ -151,6 +153,10 @@ function mineEvents(req: Request) {
 
 markInterrupted();
 await resumeRuns();
+// In the background: removing a big worktree takes a while, and the queue shouldn't wait on it.
+loadConfig()
+  .then((c) => sweepWorktrees(Object.values(c.checkouts ?? {}).map(expand).filter((d) => existsSync(d)), join(HOME, 'worktrees'), reviewRunning, (args, cwd) => run(args, cwd)))
+  .catch((e) => console.error(`worktree sweep: ${(e as Error).message}`));
 
 const server = Bun.serve({
   port: PORT,

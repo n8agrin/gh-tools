@@ -7,6 +7,7 @@ import { HOME, addChatMessage, clearChat, getChat, listChatMessages, listReviews
 import { fetchPR, type PRDetail } from './github';
 import { expand, loadConfig, noCheckout } from './config';
 import { DENY, DENY_EDITS, READONLY_BIN, context, git, run } from './review';
+import { serial } from './worktrees';
 
 const ROOT = join(import.meta.dir, '..');
 const MINUTES = 15;
@@ -47,7 +48,7 @@ async function worktree(pr: PRDetail, chat: Chat | null): Promise<{ dir: string;
   const checkout = config.checkouts[pr.repo] && expand(config.checkouts[pr.repo]);
   if (!checkout || !existsSync(checkout)) throw new Error(noCheckout(pr.repo));
   if (chat && existsSync(chat.dir) && chat.headSha === pr.headSha) return { dir: chat.dir, moved: false };
-  await git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]);
+  await serial(checkout, () => git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]));
   if (chat && existsSync(chat.dir)) {
     await git(chat.dir, ['checkout', '--detach', '--quiet', '--force', pr.headSha]);
     return { dir: chat.dir, moved: true };
@@ -56,15 +57,16 @@ async function worktree(pr: PRDetail, chat: Chat | null): Promise<{ dir: string;
   const dir = join(realpathSync(join(HOME, 'worktrees')), `chat-${pr.repo.replace('/', '-')}-${pr.number}`);
   // A leftover folder from an old chat would block `worktree add`, and resuming there would fail anyway.
   if (existsSync(dir)) await dropWorktree(checkout, dir);
-  await git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]);
+  await serial(checkout, () => git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]));
   return { dir, moved: false };
 }
 
-async function dropWorktree(checkout: string, dir: string) {
-  await run(['git', 'worktree', 'remove', '--force', dir], checkout);
-  rmSync(dir, { recursive: true, force: true });
-  await run(['git', 'worktree', 'prune'], checkout);
-}
+const dropWorktree = (checkout: string, dir: string) =>
+  serial(checkout, async () => {
+    await run(['git', 'worktree', 'remove', '--force', dir], checkout);
+    rmSync(dir, { recursive: true, force: true });
+    await run(['git', 'worktree', 'prune'], checkout);
+  });
 
 function toolLine(block: any): string {
   const i = block.input ?? {};

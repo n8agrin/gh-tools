@@ -14,6 +14,7 @@ import { verifyGuideNotes } from './guidenotes';
 import { decideLane } from './lane';
 import { saidLines, VERDICTS, verifyHunt } from './hunt';
 import { laneFindings, parseRelayReview } from './relayreview';
+import { serial } from './worktrees';
 
 export const READONLY_BIN = join(ROOT, 'bin', 'readonly');
 
@@ -269,6 +270,9 @@ interface Live {
   mark: (key: string) => void;
 }
 const live = new Map<number, Live>();
+
+/** Whether this server is running review `id` now. */
+export const reviewRunning = (id: number) => live.has(id);
 export const STOPPED = 'Stopped by you';
 /** A stopped step's output: STOPPED, then where it had got to when it has said. */
 export const stoppedOutput = (said?: string) => (said ? `${STOPPED}. Last it said: ${said}` : STOPPED);
@@ -359,8 +363,10 @@ export async function startReview(url: string, extras: string[], only: string[] 
     try {
       set('worktree', { status: 'running', startedAt: now() });
       // Fetching only moves remote refs; the clone's own checked-out branch and files stay as they are.
-      await git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]);
-      await git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]);
+      await serial(checkout, async () => {
+        await git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]);
+        await git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]);
+      });
       set('worktree', { status: 'done', endedAt: now(), output: `${dir} at ${pr.headSha.slice(0, 10)}, from ${checkout}` });
     } catch (e) {
       const msg = (e as Error).message;
@@ -411,9 +417,11 @@ export async function startReview(url: string, extras: string[], only: string[] 
     }
 
     // Throw the worktree away. --force because checks may leave scratch files behind.
-    await run(['git', 'worktree', 'remove', '--force', dir], checkout);
-    rmSync(dir, { recursive: true, force: true });
-    await run(['git', 'worktree', 'prune'], checkout);
+    await serial(checkout, async () => {
+      await run(['git', 'worktree', 'remove', '--force', dir], checkout);
+      rmSync(dir, { recursive: true, force: true });
+      await run(['git', 'worktree', 'prune'], checkout);
+    });
     finish(steps.some((s) => s.status === 'failed') ? 'failed' : 'done');
   })().catch((e) => finish('failed', (e as Error).message));
 
