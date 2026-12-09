@@ -735,6 +735,15 @@ a.nadd:hover { color: var(--fg); }
 #relaybar .rl-when, #relaybar .rl-note { color: var(--muted); }
 #relaybar .rl-err { color: var(--red); }
 #relaybar .rl-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60ch; }
+#relaybar .rl-msg { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+#relaybar .rl-msg.fail { color: var(--red); }
+#relaybar .rl-msg.stop { color: var(--amber); }
+#relaybar .rl-log-btn, #relaylog [data-close] { font: inherit; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--muted); cursor: pointer; }
+#relaybar .rl-log-btn:hover { background: var(--line); }
+#relaylog { border-bottom: 1px solid var(--line); padding: 6px 16px; font-size: 12px; }
+#relaylog[hidden] { display: none; }
+#relaylog .rl-loghead { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); }
+#relaylog pre { max-height: 40vh; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #relaybar .rl-pills { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 #relaybar .rl-sep { color: var(--muted); }
 #relaybar .rl-pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); }
