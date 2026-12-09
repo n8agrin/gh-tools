@@ -355,6 +355,8 @@ function stepLeft(s) {
 
 // The worktree comes first, then the checks run side by side, so what's left is the worktree plus the slowest check.
 function runLeft(run) {
+  const older = run.steps.filter((s) => s.headSha && s.headSha !== run.headSha);
+  if (older.length) notes.push(`${esc(older.map(stepLabel).join(', '))} ${older.length === 1 ? 'is' : 'are'} from an earlier commit (${esc(older[0].headSha.slice(0, 7))}); this run redid only the rest after new commits. ⇧R redoes everything.`);
   const wt = run.steps.find((s) => s.key === 'worktree');
   const rest = run.steps.filter((s) => s.key !== 'worktree' && s.key !== 'gate' && s.key !== 'signal');
   const pre = wt && wt.status !== 'done' ? stepLeft(wt).left : 0;
@@ -365,14 +367,22 @@ const STEP_ICON = { done: '✓', failed: '✕', skipped: '–', running: '', que
 
 // ——— The run: a button in the bottom bar, and a drawer on the right with the details ———
 
-// How one step reads in the drawer: its time taken, or its clock and what's left while it runs.
+// Dollars as the drawer shows them; what a step spent is known only for Claude steps and relay.
+const usd = (n) => `$${n.toFixed(2)}`;
+const spentOn = (s) => (typeof s.costUsd === 'number' ? ` · ${usd(s.costUsd)}` : '');
+const runCost = (run) => {
+  const known = run.steps.filter((s) => typeof s.costUsd === 'number');
+  return known.length ? usd(known.reduce((a, s) => a + s.costUsd, 0)) : '';
+};
+
+// How one step reads in the drawer: its time taken and cost, or its clock and what's left while it runs.
 function stepTime(s) {
   const p = stepLeft(s);
   if (s.status === 'running') return `${dur(secs(s.startedAt))}${p.over ? ' · longer than usual' : p.left > 1 ? ` · ~${dur(p.left)} left` : ''}`;
   if (s.status === 'queued') return `usually ${dur(typical(s.key))}`;
-  if (s.status === 'done') return s.startedAt && s.endedAt ? took(s.startedAt, s.endedAt) : 'done';
+  if (s.status === 'done') return (s.startedAt && s.endedAt ? took(s.startedAt, s.endedAt) : 'done') + spentOn(s) + (s.headSha ? ` · read ${s.headSha.slice(0, 7)}` : '');
   if (s.status === 'skipped') return wasStopped(s) ? 'stopped' : 'skipped';
-  return s.status;
+  return s.status + spentOn(s);
 }
 
 const runDone = (run) => run.steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
@@ -410,11 +420,14 @@ function drawerRun() {
   const r = shownRun();
   const run = live ?? r;
   if (!run) return `<div class="rd-title"><b>No review yet</b></div><p class="rd-note">Run review reads the PR in a throwaway worktree with <span class="mono">claude -p</span>. Tick optional steps below to include them.</p>`;
-  const left = live ? runLeftLabel(live) : run.endedAt ? `done in ${took(run.startedAt, run.endedAt)}` : '';
+  const cost = runCost(run);
+  const left = live ? runLeftLabel(live) : run.endedAt ? `done in ${took(run.startedAt, run.endedAt)}${cost ? ` · ${cost}` : ''}` : '';
   const notes = [];
   if (live && r && live.id !== r.id) notes.push(`Showing run ${r.id} until this one is done, so you can keep reading.`);
   if (live && !r) notes.push('Sections fill in as their steps finish. You can open files and read the diff meanwhile.');
   if (r && state.pr && r.headSha !== state.pr.headSha) notes.push(`The PR has new commits since run ${r.id} (${esc(r.headSha.slice(0, 7))} → ${esc(state.pr.headSha.slice(0, 7))}).`);
+  const older = run.steps.filter((s) => s.headSha && s.headSha !== run.headSha);
+  if (older.length) notes.push(`${esc(older.map(stepLabel).join(', '))} ${older.length === 1 ? 'is' : 'are'} from an earlier commit (${esc(older[0].headSha.slice(0, 7))}); this run redid only the rest after new commits. ⇧R redoes everything.`);
   const wt = run.steps.find((s) => s.key === 'worktree');
   if (wt?.status === 'failed') notes.push(`<span class="bad">${esc(wt.output)}</span>`);
   if (!live && doneOutput(Object.fromEntries(run.steps.map((s) => [s.key, s])), 'taste')?.verify_error) notes.push("Taste questions weren't checked against the cited code.");

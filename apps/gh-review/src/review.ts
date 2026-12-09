@@ -14,6 +14,7 @@ import { verifyGuideNotes } from './guidenotes';
 import { decideLane } from './lane';
 import { saidLines, VERDICTS, verifyHunt } from './hunt';
 import { laneFindings, parseRelayReview } from './relayreview';
+import { serial } from './worktrees';
 
 export const READONLY_BIN = join(ROOT, 'bin', 'readonly');
 
@@ -134,6 +135,25 @@ interface ClaudeOptions {
   edits?: boolean;
   note?: string;
   minutes: number;
+  /** Adds what this call spent (claude -p's total_cost_usd), so a step with a skeptic pass counts both. */
+  spent?: Spent;
+}
+
+/** A step's running total, in dollars. */
+export interface Spent {
+  usd: number;
+  /** Whether anything reported a cost; a command check that doesn't leaves the step's cost unknown. */
+  known: boolean;
+}
+
+export const newSpent = (): Spent => ({ usd: 0, known: false });
+
+/** Adds a reported cost to the step's total. Non-numbers are ignored. */
+export function addCost(spent: Spent | undefined, usd: unknown) {
+  const n = Number(usd);
+  if (!spent || usd == null || !Number.isFinite(n)) return;
+  spent.usd += n;
+  spent.known = true;
 }
 
 /** One `claude -p` run with the read-only setup. Returns the parsed --output-format json result. */
@@ -151,6 +171,7 @@ async function claude(prompt: string, o: ClaudeOptions): Promise<any> {
   } catch {
     throw new Error((r.err || r.out).trim().slice(-2000) || `claude exited ${r.code}`);
   }
+  addCost(o.spent, res.total_cost_usd);
   if (res.is_error) throw new Error(String(res.result ?? res.subtype ?? 'claude reported an error'));
   return res;
 }
@@ -158,7 +179,7 @@ async function claude(prompt: string, o: ClaudeOptions): Promise<any> {
 // Check and Taste run on every PR, so they're told what's already been said there and skip it.
 const HEARS_SAID = new Set(['check', 'taste']);
 
-async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = '', onErr?: (soFar: string) => void): Promise<string> {
+async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: string, red: RedPath[], reviewId: number, procs?: Set<Proc>, said = '', onErr?: (soFar: string) => void, spent?: Spent): Promise<string> {
   const floor = check.key === 'brief' ? pathFloor(pr.files.map((f) => f.path), red) : [];
   const fill = (s: string) => s.replace(/\{url\}/g, pr.url).replace(/\{repo\}/g, pr.repo).replace(/\{number\}/g, String(pr.number));
   const minutes = check.minutes ?? (check.optional ? 45 : 20);
@@ -172,7 +193,11 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     if (r.timedOut) throw new Error(`timed out after ${minutes} minutes${lastLine(r.err) ? `; last it said: ${lastLine(r.err)}` : ''}`);
     if (r.code !== 0) throw new Error((r.err || r.out).trim().slice(-2000) || `${check.command[0]} exited ${r.code}`);
     // relay prints its receipt; the page reads the findings from it.
-    if (check.key === 'relay') return JSON.stringify(parseRelayReview(r.out));
+    if (check.key === 'relay') {
+      const rv = parseRelayReview(r.out);
+      if (!rv.skipped) addCost(spent, rv.costUsd);
+      return JSON.stringify(rv);
+    }
     return r.out.trim() + (await saveToolFindings(check, pr, findingsFile, reviewId));
   }
   if (!check.prompt) throw new Error(`${check.label} has neither a prompt nor a command in your config.`);
@@ -183,7 +208,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
   const prompt = isFile ? (await Bun.file(appPath(check.prompt)).text()).replace(/\{\{danger\}\}/g, danger) + context(pr) + heard : fill(check.prompt);
   const schema = check.schema ? await Bun.file(appPath(check.schema)).text() : undefined;
   const note = [check.note, findingsFile && findingsNote(findingsFile)].filter(Boolean).join('\n\n') || undefined;
-  const opts = { cwd, worktrees, procs, schema, edits: check.optional || check.findings, note, model: check.model, minutes };
+  const opts = { cwd, worktrees, procs, schema, edits: check.optional || check.findings, note, model: check.model, minutes, spent };
   const res = await claude(prompt, opts);
   if (check.findings) return String(res.result ?? '') + (await saveToolFindings(check, pr, findingsFile, reviewId));
   if (!schema) return String(res.result ?? '');
@@ -199,7 +224,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return (await f.exists()) ? f.text() : null;
     };
     const ask = async (text: string) => {
-      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, spent, schema: verifySchema, minutes: 15 });
       return v.structured_output ?? JSON.parse(v.result);
     };
     try {
@@ -217,7 +242,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
       return (await f.exists()) ? f.text() : null;
     };
     const ask = async (text: string) => {
-      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, schema: verifySchema, model: check.model, minutes: 10 });
+      const v = await claude(verifyPrompt + text, { cwd, worktrees, procs, spent, schema: verifySchema, model: check.model, minutes: 10 });
       return v.structured_output ?? JSON.parse(v.result);
     };
     try {
@@ -236,7 +261,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
     return r.code === 0 ? r.out : null;
   };
   const ask = async (findings: string) => {
-    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, schema: verifySchema, minutes: 15 });
+    const v = await claude(verifyPrompt + findings, { cwd, worktrees, procs, spent, schema: verifySchema, minutes: 15 });
     return v.structured_output ?? JSON.parse(v.result);
   };
   try {
@@ -269,6 +294,9 @@ interface Live {
   mark: (key: string) => void;
 }
 const live = new Map<number, Live>();
+
+/** Whether this server is running review `id` now. */
+export const reviewRunning = (id: number) => live.has(id);
 export const STOPPED = 'Stopped by you';
 /** A stopped step's output: STOPPED, then where it had got to when it has said. */
 export const stoppedOutput = (said?: string) => (said ? `${STOPPED}. Last it said: ${said}` : STOPPED);
@@ -289,27 +317,45 @@ export function stopReview(url: string, key?: string): boolean {
 }
 
 /**
+ * The steps a partial run starts from: the ones it redoes go back to queued; the rest keep their result,
+ * without a cost (this run didn't spend it), and say which commit they read when that isn't `headSha`.
+ * A check the config no longer has (the merge call the brief replaced) isn't carried forward.
+ */
+export function carrySteps(base: Review, only: string[], checkKeys: string[], headSha: string): ReviewStep[] {
+  const read = base.headSha === headSha ? undefined : base.headSha;
+  return base.steps
+    .filter((x) => x.key !== 'gate' && x.key !== 'worktree' && checkKeys.includes(x.key))
+    .map((x) =>
+      only.includes(x.key)
+        ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined, costUsd: undefined, headSha: undefined }
+        : { ...x, costUsd: undefined, headSha: x.headSha ?? read },
+    );
+}
+
+/**
  * Start a review in the background and return its id. One review per PR runs at a time.
  * With `only`, just those checks run. Given run `from`, every other step is copied from it, so adding
  * an optional check or redoing one section doesn't redo the rest; without it, the run has only those checks.
+ * `acrossHeads` lets `from` be on an older commit (auto's re-runs); its carried steps say which commit they read.
  */
-export async function startReview(url: string, extras: string[], only: string[] = [], from?: number): Promise<number> {
+export async function startReview(url: string, extras: string[], only: string[] = [], from?: number, acrossHeads = false): Promise<number> {
   const past = listReviews(url);
   const running = past.find((r) => r.status === 'running');
   if (running) return running.id;
   const [pr, config] = await Promise.all([fetchPR(url), loadConfig()]);
   const base = only.length ? past.find((r) => r.id === from) : undefined;
   if (only.length && from !== undefined && !base) throw new Error('There is no earlier run to keep the other steps from, so run everything instead.');
-  // Mixing results from two different heads would hide that some of them are stale.
-  if (base && base.headSha !== pr.headSha) throw new Error(`The PR has new commits since run ${base.id}, so run everything instead.`);
+  // Mixing results from two different heads would hide that some of them are stale, unless each carried
+  // step says which commit it read (`headSha`), as auto's light re-runs do.
+  const crossing = !!base && base.headSha !== pr.headSha;
+  if (crossing && !acrossHeads) throw new Error(`The PR has new commits since run ${base.id}, so run everything instead.`);
   const mine = !!viewer() && pr.author === viewer();
   const wanted = config.checks.filter((c) => !(mine && c.skipOnMine));
   // A check that posts to GitHub runs only when picked by name, never as part of a plain or automatic run.
   const checks = only.length ? wanted.filter((c) => only.includes(c.key)) : wanted.filter((c) => (!c.optional && !c.posts) || extras.includes(c.key));
   if (!checks.length) throw new Error(`None of ${only.join(', ')} is a check in your config.`);
   const fresh = (c: Check): ReviewStep => ({ key: c.key, label: c.label, status: 'queued' });
-  // A check the config no longer has (the merge call the brief replaced) isn't carried forward.
-  const kept = (base?.steps ?? []).filter((x) => x.key !== 'gate' && x.key !== 'worktree' && config.checks.some((c) => c.key === x.key)).map((x) => (only.includes(x.key) ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined } : { ...x }));
+  const kept = base ? carrySteps(base, only, config.checks.map((c) => c.key), pr.headSha) : [];
   const steps: ReviewStep[] = [
     { key: 'gate', label: 'Bug pass', status: 'queued' },
     { key: 'worktree', label: 'Worktree', status: 'queued' },
@@ -359,8 +405,10 @@ export async function startReview(url: string, extras: string[], only: string[] 
     try {
       set('worktree', { status: 'running', startedAt: now() });
       // Fetching only moves remote refs; the clone's own checked-out branch and files stay as they are.
-      await git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]);
-      await git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]);
+      await serial(checkout, async () => {
+        await git(checkout, ['fetch', '--quiet', 'origin', `pull/${pr.number}/head`, pr.baseRef]);
+        await git(checkout, ['worktree', 'add', '--detach', '--quiet', dir, pr.headSha]);
+      });
       set('worktree', { status: 'done', endedAt: now(), output: `${dir} at ${pr.headSha.slice(0, 10)}, from ${checkout}` });
     } catch (e) {
       const msg = (e as Error).message;
@@ -378,6 +426,8 @@ export async function startReview(url: string, extras: string[], only: string[] 
         if (c.needsInPR && !existsSync(join(dir, c.needsInPR)))
           return set(c.key, { status: 'skipped', output: `This PR's branch doesn't have ${c.needsInPR} yet. Rebasing it on its base branch may bring it in.` });
         set(c.key, { status: 'running', startedAt: now() });
+        const spent = newSpent();
+        const cost = () => (spent.known ? { costUsd: spent.usd } : {});
         try {
           // A command step's latest stderr line shows on the running step, so a long one visibly moves.
           const onErr = (soFar: string) => {
@@ -386,12 +436,12 @@ export async function startReview(url: string, extras: string[], only: string[] 
             sc.said = line;
             set(c.key, { output: line });
           };
-          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said, onErr);
+          const output = await runCheck(c, pr, dir, worktrees, config.red ?? [], id, sc.procs, said, onErr, spent);
           if (sc.stopped) return ctl.mark(c.key);
-          set(c.key, { status: 'done', endedAt: now(), output });
+          set(c.key, { status: 'done', endedAt: now(), output, ...cost() });
         } catch (e) {
           if (sc.stopped) return ctl.mark(c.key);
-          set(c.key, { status: 'failed', endedAt: now(), output: (e as Error).message });
+          set(c.key, { status: 'failed', endedAt: now(), output: (e as Error).message, ...cost() });
         }
       }),
     );
@@ -411,9 +461,11 @@ export async function startReview(url: string, extras: string[], only: string[] 
     }
 
     // Throw the worktree away. --force because checks may leave scratch files behind.
-    await run(['git', 'worktree', 'remove', '--force', dir], checkout);
-    rmSync(dir, { recursive: true, force: true });
-    await run(['git', 'worktree', 'prune'], checkout);
+    await serial(checkout, async () => {
+      await run(['git', 'worktree', 'remove', '--force', dir], checkout);
+      rmSync(dir, { recursive: true, force: true });
+      await run(['git', 'worktree', 'prune'], checkout);
+    });
     finish(steps.some((s) => s.status === 'failed') ? 'failed' : 'done');
   })().catch((e) => finish('failed', (e as Error).message));
 

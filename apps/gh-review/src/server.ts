@@ -1,15 +1,17 @@
 // A small local server: serves the page, returns the queue, and does the two things a browser
 // page can't do on its own, which are opening your browser and running Claude (actions and reviews).
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
 import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
-import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
+import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
 import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchPulse, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
-import { CONFIG, configFile, EXAMPLE, loadConfig, noCheckout, pageConfig } from './config';
-import { allChecks, listReviews, optionalChecks, startReview, stopReview } from './review';
-import { autoLimits, autoPick, headKey, startedOn } from './auto';
+import { CONFIG, configFile, EXAMPLE, expand, loadConfig, noCheckout, pageConfig } from './config';
+import { allChecks, listReviews, optionalChecks, reviewRunning, run, startReview, stopReview } from './review';
+import { sweepWorktrees } from './worktrees';
+import { autoLimits, autoPick, headKey, noteHeads, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
 import { refuseForeign, refusePost } from './origin';
@@ -151,6 +153,10 @@ function mineEvents(req: Request) {
 
 markInterrupted();
 await resumeRuns();
+// In the background: removing a big worktree takes a while, and the queue shouldn't wait on it.
+loadConfig()
+  .then((c) => sweepWorktrees(Object.values(c.checkouts ?? {}).map(expand).filter((d) => existsSync(d)), join(HOME, 'worktrees'), reviewRunning, (args, cwd) => run(args, cwd)))
+  .catch((e) => console.error(`worktree sweep: ${(e as Error).message}`));
 
 const server = Bun.serve({
   port: PORT,
@@ -470,7 +476,7 @@ console.log(`gh-review on http://localhost:${server.port}`);
 
 /** One look for review requests that have no run on their current head, when your config turns `auto` on. */
 async function autoReview() {
-  const { auto, checkouts } = await loadConfig();
+  const { auto, checkouts, checks } = await loadConfig();
   if (!auto) return;
   const limits = autoLimits(auto);
   const q = await freshQueue();
@@ -483,11 +489,19 @@ async function autoReview() {
   const skipped = getSkipped();
   const doneAt = new Map(listDone().map((d) => [d.pr.url, d.doneAt]));
   const hidden = new Set(q.prs.filter((p) => (skipped[p.url] ?? '') >= p.updatedAt || (doneAt.get(p.url) ?? '') >= p.requestedAt).map((p) => p.url));
-  const state = { repos: new Set(Object.keys(checkouts ?? {})), seen: new Set(heads.map((h) => headKey(h.url, h.headSha))), hidden, running, startedToday: n };
-  for (const pr of autoPick(q.prs.filter((p) => !p.left), state, limits)) {
-    await startReview(pr.url, []);
+  const since = noteHeads(getMeta('autoHeads'), q.prs, new Date().toISOString());
+  setMeta('autoHeads', JSON.stringify(since));
+  const state = { repos: new Set(Object.keys(checkouts ?? {})), seen: new Set(heads.map((h) => headKey(h.url, h.headSha))), hidden, running, startedToday: n, reviewed: new Set(heads.map((h) => h.url)), since };
+  // A re-run never picks a check that posts to GitHub or that you only run by ticking it.
+  const rerun = limits.rerun.filter((k) => checks.some((c) => c.key === k && !c.posts && !c.optional));
+  for (const pr of autoPick(q.prs.filter((p) => !p.left), state, { ...limits, rerun })) {
+    // A PR reviewed before re-runs only `rerun`, carrying the rest from its last run with a brief.
+    const base = state.reviewed.has(pr.url) ? listReviews(pr.url).find((r) => r.status !== 'running' && r.steps.some((x) => x.key === 'brief' && x.status === 'done')) : undefined;
+    const light = !!base && rerun.length > 0;
+    if (light) await startReview(pr.url, [], rerun, base!.id, true);
+    else await startReview(pr.url, []);
     setMeta('autoStarted', JSON.stringify({ day, n: ++n }));
-    console.log(`auto review ${n} of ${limits.perDay} today: ${pr.repo}#${pr.number}`);
+    console.log(`auto review ${n} of ${limits.perDay} today: ${pr.repo}#${pr.number}${light ? ` (new commits: ${rerun.join(', ')})` : ''}`);
   }
 }
 
