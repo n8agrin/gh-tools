@@ -317,27 +317,45 @@ export function stopReview(url: string, key?: string): boolean {
 }
 
 /**
+ * The steps a partial run starts from: the ones it redoes go back to queued; the rest keep their result,
+ * without a cost (this run didn't spend it), and say which commit they read when that isn't `headSha`.
+ * A check the config no longer has (the merge call the brief replaced) isn't carried forward.
+ */
+export function carrySteps(base: Review, only: string[], checkKeys: string[], headSha: string): ReviewStep[] {
+  const read = base.headSha === headSha ? undefined : base.headSha;
+  return base.steps
+    .filter((x) => x.key !== 'gate' && x.key !== 'worktree' && checkKeys.includes(x.key))
+    .map((x) =>
+      only.includes(x.key)
+        ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined, costUsd: undefined, headSha: undefined }
+        : { ...x, costUsd: undefined, headSha: x.headSha ?? read },
+    );
+}
+
+/**
  * Start a review in the background and return its id. One review per PR runs at a time.
  * With `only`, just those checks run. Given run `from`, every other step is copied from it, so adding
  * an optional check or redoing one section doesn't redo the rest; without it, the run has only those checks.
+ * `acrossHeads` lets `from` be on an older commit (auto's re-runs); its carried steps say which commit they read.
  */
-export async function startReview(url: string, extras: string[], only: string[] = [], from?: number): Promise<number> {
+export async function startReview(url: string, extras: string[], only: string[] = [], from?: number, acrossHeads = false): Promise<number> {
   const past = listReviews(url);
   const running = past.find((r) => r.status === 'running');
   if (running) return running.id;
   const [pr, config] = await Promise.all([fetchPR(url), loadConfig()]);
   const base = only.length ? past.find((r) => r.id === from) : undefined;
   if (only.length && from !== undefined && !base) throw new Error('There is no earlier run to keep the other steps from, so run everything instead.');
-  // Mixing results from two different heads would hide that some of them are stale.
-  if (base && base.headSha !== pr.headSha) throw new Error(`The PR has new commits since run ${base.id}, so run everything instead.`);
+  // Mixing results from two different heads would hide that some of them are stale, unless each carried
+  // step says which commit it read (`headSha`), as auto's light re-runs do.
+  const crossing = !!base && base.headSha !== pr.headSha;
+  if (crossing && !acrossHeads) throw new Error(`The PR has new commits since run ${base.id}, so run everything instead.`);
   const mine = !!viewer() && pr.author === viewer();
   const wanted = config.checks.filter((c) => !(mine && c.skipOnMine));
   // A check that posts to GitHub runs only when picked by name, never as part of a plain or automatic run.
   const checks = only.length ? wanted.filter((c) => only.includes(c.key)) : wanted.filter((c) => (!c.optional && !c.posts) || extras.includes(c.key));
   if (!checks.length) throw new Error(`None of ${only.join(', ')} is a check in your config.`);
   const fresh = (c: Check): ReviewStep => ({ key: c.key, label: c.label, status: 'queued' });
-  // A check the config no longer has (the merge call the brief replaced) isn't carried forward.
-  const kept = (base?.steps ?? []).filter((x) => x.key !== 'gate' && x.key !== 'worktree' && config.checks.some((c) => c.key === x.key)).map((x) => (only.includes(x.key) ? { ...x, status: 'queued' as const, output: undefined, startedAt: undefined, endedAt: undefined, costUsd: undefined } : { ...x, costUsd: undefined }));
+  const kept = base ? carrySteps(base, only, config.checks.map((c) => c.key), pr.headSha) : [];
   const steps: ReviewStep[] = [
     { key: 'gate', label: 'Bug pass', status: 'queued' },
     { key: 'worktree', label: 'Worktree', status: 'queued' },

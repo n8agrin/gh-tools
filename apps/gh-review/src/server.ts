@@ -11,7 +11,7 @@ import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchM
 import { CONFIG, configFile, EXAMPLE, expand, loadConfig, noCheckout, pageConfig } from './config';
 import { allChecks, listReviews, optionalChecks, reviewRunning, run, startReview, stopReview } from './review';
 import { sweepWorktrees } from './worktrees';
-import { autoLimits, autoPick, headKey, startedOn } from './auto';
+import { autoLimits, autoPick, headKey, noteHeads, startedOn } from './auto';
 import { stagesFor } from './stage';
 import { buildToday } from './today';
 import { refuseForeign, refusePost } from './origin';
@@ -476,7 +476,7 @@ console.log(`gh-review on http://localhost:${server.port}`);
 
 /** One look for review requests that have no run on their current head, when your config turns `auto` on. */
 async function autoReview() {
-  const { auto, checkouts } = await loadConfig();
+  const { auto, checkouts, checks } = await loadConfig();
   if (!auto) return;
   const limits = autoLimits(auto);
   const q = await freshQueue();
@@ -489,11 +489,19 @@ async function autoReview() {
   const skipped = getSkipped();
   const doneAt = new Map(listDone().map((d) => [d.pr.url, d.doneAt]));
   const hidden = new Set(q.prs.filter((p) => (skipped[p.url] ?? '') >= p.updatedAt || (doneAt.get(p.url) ?? '') >= p.requestedAt).map((p) => p.url));
-  const state = { repos: new Set(Object.keys(checkouts ?? {})), seen: new Set(heads.map((h) => headKey(h.url, h.headSha))), hidden, running, startedToday: n };
-  for (const pr of autoPick(q.prs.filter((p) => !p.left), state, limits)) {
-    await startReview(pr.url, []);
+  const since = noteHeads(getMeta('autoHeads'), q.prs, new Date().toISOString());
+  setMeta('autoHeads', JSON.stringify(since));
+  const state = { repos: new Set(Object.keys(checkouts ?? {})), seen: new Set(heads.map((h) => headKey(h.url, h.headSha))), hidden, running, startedToday: n, reviewed: new Set(heads.map((h) => h.url)), since };
+  // A re-run never picks a check that posts to GitHub or that you only run by ticking it.
+  const rerun = limits.rerun.filter((k) => checks.some((c) => c.key === k && !c.posts && !c.optional));
+  for (const pr of autoPick(q.prs.filter((p) => !p.left), state, { ...limits, rerun })) {
+    // A PR reviewed before re-runs only `rerun`, carrying the rest from its last run with a brief.
+    const base = state.reviewed.has(pr.url) ? listReviews(pr.url).find((r) => r.status !== 'running' && r.steps.some((x) => x.key === 'brief' && x.status === 'done')) : undefined;
+    const light = !!base && rerun.length > 0;
+    if (light) await startReview(pr.url, [], rerun, base!.id, true);
+    else await startReview(pr.url, []);
     setMeta('autoStarted', JSON.stringify({ day, n: ++n }));
-    console.log(`auto review ${n} of ${limits.perDay} today: ${pr.repo}#${pr.number}`);
+    console.log(`auto review ${n} of ${limits.perDay} today: ${pr.repo}#${pr.number}${light ? ` (new commits: ${rerun.join(', ')})` : ''}`);
   }
 }
 

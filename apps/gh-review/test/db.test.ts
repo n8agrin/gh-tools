@@ -130,3 +130,26 @@ test('a step keeps what it spent, and a step with no known cost has none', async
   expect(steps[0].costUsd).toBe(0.65);
   expect('costUsd' in steps[1]).toBe(false);
 });
+
+test('a re-run on a newer commit carries the other steps, marked with the commit they read', async () => {
+  const { carrySteps } = await import('../src/review');
+  const base = {
+    id: 1, prUrl: 'u', headSha: 'old', status: 'done' as const, startedAt: 't',
+    steps: [
+      { key: 'gate', label: 'Bug pass', status: 'done' as const },
+      { key: 'worktree', label: 'Worktree', status: 'done' as const },
+      { key: 'brief', label: 'Brief', status: 'done' as const, output: '{}', costUsd: 1.2 },
+      { key: 'relay', label: 'relay review', status: 'done' as const, output: '{}', costUsd: 0.6 },
+      { key: 'merge', label: 'Merge call', status: 'done' as const, output: '{}' },
+    ],
+  };
+  const across = carrySteps(base, ['relay'], ['brief', 'relay'], 'new');
+  expect(across).toEqual([
+    { key: 'brief', label: 'Brief', status: 'done', output: '{}', costUsd: undefined, headSha: 'old' },
+    { key: 'relay', label: 'relay review', status: 'queued', output: undefined, startedAt: undefined, endedAt: undefined, costUsd: undefined, headSha: undefined },
+  ]);
+  // On the same commit nothing is marked, and a step carried twice keeps the commit it first read.
+  expect(carrySteps(base, ['relay'], ['brief', 'relay'], 'old')[0].headSha).toBeUndefined();
+  const twice = { ...base, headSha: 'new', steps: across.map((x) => (x.key === 'relay' ? { ...x, status: 'done' as const } : x)) };
+  expect(carrySteps(twice, ['relay'], ['brief', 'relay'], 'newer')[0].headSha).toBe('old');
+});
