@@ -1682,6 +1682,8 @@ async function submitReview() {
   state.comments = [];
   setSummary('');
   saveComments();
+  // Someone else's PR is finished with once you've reviewed it, so go back to the list on the next one.
+  if (!state.pr.mine) return backToList(`Posted your review of #${number} · ${word}`);
   open(state.back === 'submit' ? 'brief' : state.back);
 }
 
@@ -2135,6 +2137,18 @@ function leave(kind, msg) {
   sessionStorage.setItem('toast', msg);
   const next = i === -1 ? null : list[i + 1];
   if (next) return sessionStorage.setItem('selected', next), (location.href = pagePath(next));
+  location.href = home();
+}
+
+// Back to the list you came from, with the PR after this one selected (the one before it when this was last).
+function backToList(msg) {
+  const list = order();
+  const i = list.indexOf(url);
+  const next = i === -1 ? null : list[i + 1] ?? list[i - 1];
+  sessionStorage.setItem('order', JSON.stringify(list.filter((u) => u !== url)));
+  sessionStorage.setItem('toast', msg);
+  if (next) sessionStorage.setItem('selected', next);
+  else sessionStorage.removeItem('selected');
   location.href = home();
 }
 
