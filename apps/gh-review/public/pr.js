@@ -2169,6 +2169,13 @@ async function markDone() {
 async function setAside() {
   const p = row();
   if (!p) return toast('Only PRs in the queue can be set aside');
+  // x on a PR that's already aside brings it back, the same as on the lists.
+  const asideMap = state.pr?.mine ? state.mineList?.aside : state.queue?.skipped;
+  if (asideMap?.[url] && asideMap[url] >= p.updatedAt) {
+    delete asideMap[url];
+    await post(state.pr?.mine ? '/api/mine/aside' : '/api/skip', { url, updatedAt: null });
+    return toast(`#${number} is back in the list`);
+  }
   if (state.pr?.mine) {
     await post('/api/mine/aside', { url, updatedAt: p.updatedAt });
     return leave('mine-aside', `Set aside #${number} until it changes · u to undo`);
@@ -2248,7 +2255,7 @@ const KEYS = [
   [[']'], 'Next PR in the queue'],
   [['['], 'Previous PR in the queue'],
   [['e'], 'Mark done and open the next PR'],
-  [['x'], 'Set aside until it changes and open the next PR'],
+  [['x'], 'Set aside until it changes and open the next PR, or bring back one that is aside'],
   [['u'], 'Undo the last done or set aside'],
   [['1–9'], 'Jump to a section of the brief'],
   [['o'], 'Open the PR, or the file you are on, on GitHub'],

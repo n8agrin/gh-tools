@@ -98,6 +98,11 @@ main { order: 1; flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; sc
 .row.picked { background: var(--pick); border-left-color: var(--muted); }
 .row[aria-selected="true"] { background: var(--sel); border-left-color: var(--edge); }
 .row.aside { opacity: .6; }
+/* A set-aside row's way back, for the mouse; x does the same from the keyboard. */
+.bring-back { flex: none; margin-left: 8px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--text); font-size: 12px; cursor: pointer; }
+.bring-back:hover { background: var(--hover); border-color: var(--muted); }
+.show-aside { cursor: pointer; }
+.show-aside:hover { color: var(--text); }
 /* Moved on without you: GitHub's colors for merged and approved, a tinted row and a stripe so they read at a glance. */
 .row.left { border-left-color: var(--c); background: color-mix(in srgb, var(--c) 7%, transparent); }
 .row.left.picked { background: var(--pick); }
