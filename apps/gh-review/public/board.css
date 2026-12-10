@@ -73,3 +73,20 @@ header .needs i { width: 7px; height: 7px; border-radius: 50%; background: curre
 /* GitHub's auto-merge is on: it merges by itself once checks and reviews allow, so it's on its way out. */
 .card.auto { border-left: 3px solid var(--auto); padding-left: 9px; }
 .card .m1 .auto-tag { flex-shrink: 0; font-size: 9.5px; line-height: 14px; padding: 0 4px; border-radius: 3px; color: var(--auto); border: 1px solid color-mix(in srgb, var(--auto) 45%, transparent); text-transform: uppercase; letter-spacing: .04em; }
+
+/* Why a Blocked card is blocked: the most urgent reason at the top right, any others stacked behind it
+   (one layer each, up to two) and listed on hover. It sits in the first row, so the card keeps its height. */
+.card { --fill: var(--panel); }
+.card:hover { --fill: var(--hover); }
+.card[aria-selected="true"] { --fill: var(--sel); }
+.card .blk { position: relative; flex-shrink: 0; margin-left: auto; display: inline-flex; }
+.card .bb { --c: var(--red); font-size: 9.5px; line-height: 14px; padding: 0 5px; border-radius: 3px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--fill)); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.card .bb.b-conflict { --c: var(--amber); }
+.card .bb.b-changes { --c: var(--calm); }
+.card .bb.b-stuck { --c: var(--auto); }
+.card .bb.b-security { color: var(--bg); background: var(--red); border-color: var(--red); }
+.card .blk.n2 > .bb { margin: 0 3px 0 0; box-shadow: 3px -3px 0 -1px var(--fill), 3px -3px 0 0 var(--muted); }
+.card .blk.n3 > .bb { margin: 0 6px 0 0; box-shadow: 3px -3px 0 -1px var(--fill), 3px -3px 0 0 var(--muted), 6px -6px 0 -1px var(--fill), 6px -6px 0 0 var(--faint); }
+.card .blk .pop { display: none; position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; flex-direction: column; align-items: flex-end; gap: 5px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
+.card .blk .pop > span { display: flex; }
+.card .blk:hover .pop { display: flex; }

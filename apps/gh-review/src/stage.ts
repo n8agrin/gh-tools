@@ -25,7 +25,21 @@ export interface Stage {
   secondApproval?: boolean;
   /** relay's pipeline has run on the PR at least once, so the board offers to run it again. */
   relayRan: boolean;
+  /** Every reason a Blocked PR is blocked, most urgent first: the board shows the first and lists the rest on hover. Empty outside Blocked. */
+  blockers: Blocker[];
 }
+
+/** One reason a PR is Blocked; the board shows a badge for each. */
+export type Blocker = 'ci' | 'conflict' | 'changes' | 'security' | 'stuck';
+
+/** Most urgent first, with the sentence the card's why opens with. */
+const BLOCKERS: { key: Blocker; why: string; holds: (pr: StagePR, relay: Relay) => boolean }[] = [
+  { key: 'security', why: 'relay found a security problem', holds: (_, relay) => relay.securityOpen },
+  { key: 'ci', why: 'CI is failing', holds: (pr) => pr.ci === 'failure' },
+  { key: 'conflict', why: 'It conflicts with its base', holds: (pr) => pr.mergeable === 'CONFLICTING' },
+  { key: 'changes', why: 'Changes were requested', holds: (pr) => pr.reviewDecision === 'CHANGES_REQUESTED' },
+  { key: 'stuck', why: 'relay review stopped at its round cap, so the approach needs a rethink', holds: (_, relay) => relay.stuck },
+];
 
 export type Tier = 'low' | 'medium' | 'high';
 
@@ -101,22 +115,15 @@ const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'p
 /** The stage, from the PR as GitHub shows it and the bug passes kept here. Pure, so the rules are easy to test. */
 export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   const relay = relayOf(pr.labels ?? []);
-  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, relayRan: relay.ran, ...(relay.risk ? { risk: relay.risk } : {}) };
+  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, relayRan: relay.ran, blockers: [] as Blocker[], ...(relay.risk ? { risk: relay.risk } : {}) };
   // relay's clean review counts as a bug pass, like the reviewed label.
   const passed = ev.labelled || ev.passOnHead || relay.clean;
-  const blocked =
-    pr.ci === 'failure'
-      ? 'CI is failing'
-      : pr.mergeable === 'CONFLICTING'
-        ? 'It conflicts with its base'
-        : pr.reviewDecision === 'CHANGES_REQUESTED'
-          ? 'Changes were requested'
-          : relay.securityOpen
-            ? 'relay found a security problem'
-            : relay.stuck
-              ? 'relay review stopped at its round cap, so the approach needs a rethink'
-              : null;
-  if (blocked) return { ...base, key: 'blocked', next: 'unblock', why: `${blocked}. Nothing moves until that's sorted.` };
+  const blockers = BLOCKERS.filter((b) => b.holds(pr, relay));
+  if (blockers.length) {
+    const [first, ...rest] = blockers.map((b) => b.why);
+    const also = rest.length ? `, and ${rest.map((w) => (/^[A-Z][a-z]/.test(w) ? w.charAt(0).toLowerCase() + w.slice(1) : w)).join(', and ')}` : '';
+    return { ...base, key: 'blocked', next: 'unblock', blockers: blockers.map((b) => b.key), why: `${first}${also}. Nothing moves until that's sorted.` };
+  }
   // With auto-merge on, GitHub merges it by itself, so the card doesn't ask you to.
   const ship = (why: string): Stage => (pr.autoMerge ? { ...base, key: 'ship', next: 'await', why: `${why} Auto-merge is on, so GitHub merges it once it can.` } : { ...base, key: 'ship', next: 'merge', why: `${why} It can merge now.` });
   if (!pr.isDraft && relay.approved) return ship(`relay is done and the approvals are in on the head, ${ciWord(pr.ci)}.`);
