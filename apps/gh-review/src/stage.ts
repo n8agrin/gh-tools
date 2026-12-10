@@ -51,6 +51,7 @@ export interface Relay {
   stuck: boolean;
   securityOpen: boolean;
   needsHuman: boolean;
+  e2eFailed: boolean;
   approved: boolean;
   /** Any stage of relay's pipeline has labelled the PR. relay:generated alone doesn't count: generate opens the PR, it isn't a run. */
   ran: boolean;
@@ -70,6 +71,7 @@ export function relayOf(labels: string[]): Relay {
     stuck: has('review-stuck'),
     securityOpen: has('security-open'),
     needsHuman: has('needs-human'),
+    e2eFailed: has('e2e-fail'),
     // relay:merge-ready is the label's old name.
     approved: has('approved') || has('merge-ready'),
     ran: labels.some((l) => l.startsWith('relay:') && l !== 'relay:generated'),
@@ -79,9 +81,9 @@ export function relayOf(labels: string[]): Relay {
 /** Left to right, which is how the board lays them out: the lanes that need you first, then Out for review and Ship at the end. */
 export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
-  { key: 'waiting', label: 'Waiting', rule: 'bug pass done, nobody asked or assigned yet' },
+  { key: 'waiting', label: 'Waiting', rule: 'still on you: nobody asked or assigned, a draft, ready to test, or relay not passed' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
-  { key: 'out', label: 'Out for review', rule: 'someone asked or assigned, CI not red: on others now' },
+  { key: 'out', label: 'Out for review', rule: 'ready, someone asked or assigned, relay passed, CI not red: on others now' },
   { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay approved, nothing in the way' },
 ];
 
@@ -97,10 +99,15 @@ export interface HuntEvidence {
   labelled: boolean;
 }
 
-/** What you still owe on a PR that's out for review, as sentences after its why. */
-function notes(pr: StagePR, relay: Relay, passed: boolean): string {
-  const owed = [pr.isDraft && 'It is still a draft.', relay.needsHuman && 'Ready for you to test.', relay.reviewing ? "relay's review loop is running on it." : !passed && 'There is no bug pass on this head.'].filter(Boolean);
-  return owed.length ? ` ${owed.join(' ')}` : '';
+/** Why a PR with someone asked is still on you, or '' when it's out for review. relay's labels stay on the PR when
+ * the head moves, so a pass carries across a merge from main; a new relay run takes it back while it runs. */
+function stillOnYou(pr: StagePR, relay: Relay): string {
+  if (pr.isDraft) return 'it is still a draft';
+  if (relay.reviewing) return "relay's review loop is running on it";
+  if (relay.needsHuman) return 'it is ready for you to test';
+  if (relay.e2eFailed) return 'relay e2e failed';
+  if (!relay.clean) return relay.ran ? 'relay has not passed yet' : 'relay has not run on it';
+  return '';
 }
 
 type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn' | 'autoMerge'> & { labels?: string[]; approvals?: number };
@@ -126,18 +133,20 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
     // GitHub's approval may be one person's; relay's high tier needs two on the head.
     if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) {
       const why = 'Approved, but relay rates it high risk, which needs a second approval.';
-      if (pr.waitingOn.length) return { ...base, key: 'out', next: 'await', secondApproval: true, why: `${why} Waiting on ${pr.waitingOn.join(', ')}.${notes(pr, relay, passed)}` };
-      return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: `${why}${passed ? '' : ' There is no bug pass on this head.'}` };
+      const still = stillOnYou(pr, relay);
+      if (pr.waitingOn.length && !still) return { ...base, key: 'out', next: 'await', secondApproval: true, why: `${why} Waiting on ${pr.waitingOn.join(', ')}.` };
+      return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: `${why}${pr.waitingOn.length ? ` Waiting on ${pr.waitingOn.join(', ')}, but ${still}.` : ''}` };
     }
     return ship(`Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}.`);
   }
-  // Someone else has it, so it's on them. What you still owe (a draft, a test, a bug pass) rides on the card instead.
-  if (pr.waitingOn.length) return { ...base, key: 'out', next: 'await', why: `Waiting on ${pr.waitingOn.join(', ')}.${notes(pr, relay, passed)}` };
+  // Out for review: ready, someone else asked or assigned, and relay passed with nothing left for you to test.
+  if (pr.waitingOn.length && !stillOnYou(pr, relay)) return { ...base, key: 'out', next: 'await', why: `relay passed. Waiting on ${pr.waitingOn.join(', ')}.` };
   if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
   if (!passed) return { ...base, key: 'hunt', next: 'hunt', why: ev.passBefore ? 'The last bug pass was on an older head.' : 'No bug pass yet.' };
   // Findings don't hold a PR back here: they're on the PR for Claude's auto fix, so the count just rides on the card.
   const open = base.findings ? ` ${base.findings === 1 ? '1 finding' : `${base.findings} findings`} from the bug pass on this head.` : '';
   const test = relay.needsHuman ? 'Ready for you to test. ' : '';
+  if (pr.waitingOn.length) return { ...base, key: 'waiting', next: 'nudge', why: `Waiting on ${pr.waitingOn.join(', ')}, but ${stillOnYou(pr, relay)}.${open}` };
   if (pr.isDraft) return { ...base, key: 'waiting', next: 'nudge', why: `${test}Draft, ${ciWord(pr.ci)}.${open}` };
   return { ...base, key: 'waiting', next: 'nudge', why: `${test}Bug pass done, nobody asked to review it yet.${open}` };
 }
