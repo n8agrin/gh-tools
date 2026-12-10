@@ -25,19 +25,19 @@ export interface Stage {
   secondApproval?: boolean;
   /** relay's pipeline has run on the PR at least once, so the board offers to run it again. */
   relayRan: boolean;
-  /** Every reason a Blocked PR is blocked, worst first. Empty outside Blocked. */
+  /** Every reason a Blocked PR is blocked, most urgent first: the board shows the first and lists the rest on hover. Empty outside Blocked. */
   blockers: Blocker[];
 }
 
 /** One reason a PR is Blocked; the board shows a badge for each. */
 export type Blocker = 'ci' | 'conflict' | 'changes' | 'security' | 'stuck';
 
-/** In the order the board lists them, with the sentence the card's why opens with. */
+/** Most urgent first, with the sentence the card's why opens with. */
 const BLOCKERS: { key: Blocker; why: string; holds: (pr: StagePR, relay: Relay) => boolean }[] = [
+  { key: 'security', why: 'relay found a security problem', holds: (_, relay) => relay.securityOpen },
   { key: 'ci', why: 'CI is failing', holds: (pr) => pr.ci === 'failure' },
   { key: 'conflict', why: 'It conflicts with its base', holds: (pr) => pr.mergeable === 'CONFLICTING' },
   { key: 'changes', why: 'Changes were requested', holds: (pr) => pr.reviewDecision === 'CHANGES_REQUESTED' },
-  { key: 'security', why: 'relay found a security problem', holds: (_, relay) => relay.securityOpen },
   { key: 'stuck', why: 'relay review stopped at its round cap, so the approach needs a rethink', holds: (_, relay) => relay.stuck },
 ];
 
@@ -121,7 +121,7 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   const blockers = BLOCKERS.filter((b) => b.holds(pr, relay));
   if (blockers.length) {
     const [first, ...rest] = blockers.map((b) => b.why);
-    const also = rest.length ? `, and ${rest.map((w) => w.charAt(0).toLowerCase() + w.slice(1)).join(', and ')}` : '';
+    const also = rest.length ? `, and ${rest.map((w) => (/^[A-Z][a-z]/.test(w) ? w.charAt(0).toLowerCase() + w.slice(1) : w)).join(', and ')}` : '';
     return { ...base, key: 'blocked', next: 'unblock', blockers: blockers.map((b) => b.key), why: `${first}${also}. Nothing moves until that's sorted.` };
   }
   // With auto-merge on, GitHub merges it by itself, so the card doesn't ask you to.
