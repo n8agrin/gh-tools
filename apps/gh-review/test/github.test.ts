@@ -107,3 +107,15 @@ test('reads the issues a PR closes, cutting long bodies', async () => {
   expect(i.body).toHaveLength(8000);
   expect(toLinkedIssues({ data: { repository: null } })).toEqual([]);
 });
+
+test('your own PR is on whoever is asked or assigned, never on you', async () => {
+  const { toMine } = await import('../src/github');
+  const raw = JSON.parse(await Bun.file(`${import.meta.dir}/fixture.json`).text());
+  const base = raw.data.search.nodes.find((n: any) => n?.number === 63901);
+  const asked = { nodes: [{ requestedReviewer: { __typename: 'User', login: 'sam' } }, { requestedReviewer: { __typename: 'Bot', login: 'Copilot' } }] };
+  const assigned = (...logins: string[]) => ({ nodes: logins.map((login) => ({ login })) });
+  expect(toMine({ ...base, reviewRequests: asked, assignees: assigned('n8agrin', 'kim', 'sam') }, 'n8agrin').waitingOn).toEqual(['@sam', '@kim']);
+  expect(toMine({ ...base, reviewRequests: { nodes: [] }, assignees: assigned('n8agrin') }, 'n8agrin').waitingOn).toEqual([]);
+  // Older cached nodes have no assignees.
+  expect(toMine({ ...base, reviewRequests: { nodes: [] }, assignees: undefined }, 'n8agrin').waitingOn).toEqual([]);
+});

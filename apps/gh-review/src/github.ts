@@ -100,6 +100,7 @@ const PR_FIELDS = `
     entries(first: 50) { nodes { position pullRequest { number title url state isDraft viewerLatestReview { state } } } }
   }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  assignees(first: 10) { nodes { login } }
   reviewRequests(first: 30) {
     nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } }
   }
@@ -201,7 +202,7 @@ export function commentedOnly(n: any, viewer: string): boolean {
 
 /** One of your own open PRs, for the separate My PRs page. */
 export interface MyPR extends ReviewPR {
-  /** Reviewers still asked and not yet answered: @logins and team slugs. */
+  /** Who it's on: reviewers still asked and not yet answered (@logins and team slugs), then anyone else assigned. */
   waitingOn: string[];
 }
 
@@ -228,7 +229,10 @@ query($q: String!, $n: Int!, $after: String) {
 }`;
 
 export function toMine(n: any, viewer: string): MyPR {
-  const waitingOn: string[] = n.reviewRequests.nodes.map((x: any) => who(x.requestedReviewer)).filter(Boolean);
+  const asked: string[] = n.reviewRequests.nodes.map((x: any) => who(x.requestedReviewer)).filter(Boolean);
+  // Assigning someone is how you hand a PR over too. Bots can't be assigned, so only you are left out.
+  const assigned: string[] = (n.assignees?.nodes ?? []).map((a: any) => `@${a.login}`).filter((a: string) => a !== `@${viewer}`);
+  const waitingOn = [...new Set([...asked, ...assigned])];
   return { ...toPR(n, viewer), waitingOn, requestedVia: 'direct', requestedAt: n.createdAt };
 }
 

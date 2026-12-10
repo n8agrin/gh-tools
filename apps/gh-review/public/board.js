@@ -8,12 +8,12 @@ import { columnOrder, keepSelection, nearestTo } from './boardnav.js';
 import { relayEnd, relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
-// Left to right, the same order as STAGES in src/stage.ts. Ship is last: it's where a PR leaves the board.
+// Left to right, the same order as STAGES in src/stage.ts: the lanes that need you first, then Out for review and Ship.
 const STAGES = [
   ['hunt', 'Hunt', 'no bug pass on the current head'],
-  ['waiting', 'Waiting', 'bug pass done, still on you: nobody asked yet, or a draft'],
-  ['out', 'Out for review', 'bug pass done, reviewers asked, CI not red: on others now'],
+  ['waiting', 'Waiting', 'bug pass done, nobody asked or assigned yet'],
   ['blocked', 'Blocked', 'red CI, a conflict, changes requested, or relay stuck or security open'],
+  ['out', 'Out for review', 'someone asked or assigned, CI not red: on others now'],
   ['ship', 'Ship', 'approved, CI green, nothing in the way'],
 ];
 const NEEDS_YOU = ['blocked', 'ship'];
@@ -126,9 +126,8 @@ function note(p) {
   // Blocked cards name their reasons in a badge at the top right, so the note says nothing about them.
   if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
   else if (s.secondApproval) bits.push('needs a second approval');
-  else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`, ...(p.ci === 'pending' ? ['CI running'] : []));
-  // Asked but still on you: say what's holding it, so it doesn't read like Out for review.
-  else if (s.key === 'waiting') bits.push(!p.waitingOn.length ? (p.isDraft ? 'draft' : 'nobody asked') : p.isDraft ? 'draft' : p.labels.includes('relay:needs-human') ? 'ready to test' : 'no bug pass');
+  else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`, ...(p.isDraft ? ['draft'] : []), ...(p.labels.includes('relay:needs-human') ? ['ready to test'] : []), ...(p.ci === 'pending' ? ['CI running'] : []));
+  else if (s.key === 'waiting') bits.push(p.isDraft ? 'draft' : 'nobody asked');
   else if (s.key === 'ship') bits.push('approved');
   if (s.findings) bits.push(plural(s.findings, 'finding'));
   if (s.risk) bits.push(`${s.risk} risk`);
