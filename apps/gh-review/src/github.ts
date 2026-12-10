@@ -521,8 +521,33 @@ export async function submitReview(url: string, payload: ReturnType<typeof revie
   if (!m) throw new Error(`not a PR URL: ${url}`);
   const proc = Bun.spawn(['gh', 'api', '-X', 'POST', `repos/${m[1]}/pulls/${m[2]}/reviews`, '--input', '-'], { stdin: new Blob([JSON.stringify(payload)]), stdout: 'pipe', stderr: 'pipe' });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  if (code !== 0) throw new Error(err.trim() || out.trim() || `gh exited ${code}`);
-  return { url: JSON.parse(out).html_url ?? url };
+  if (code === 0) return { url: JSON.parse(out).html_url ?? url };
+  const why = ghApiError(out, err, code);
+  if (!PENDING_TAKEN.test(why)) throw new Error(why);
+  // GitHub keeps one unsent draft review per person per PR, and REST can't add to it, so say where it is.
+  const drafts = JSON.parse(await gh(['api', `repos/${m[1]}/pulls/${m[2]}/reviews?per_page=100`]).catch(() => '[]'));
+  const me = await fetchViewer().catch(() => '');
+  throw new Error(pendingDraftMessage(drafts.find((r: any) => r.state === 'PENDING' && (!me || r.user?.login === me))));
+}
+
+const PENDING_TAKEN = /one pending review/i;
+
+/** What GitHub said, from the JSON body gh prints on stdout, since its stderr only has the status line. Exported for tests. */
+export function ghApiError(out: string, err: string, code: number): string {
+  let res: any = null;
+  try {
+    res = JSON.parse(out);
+  } catch {}
+  const errors: string[] = (Array.isArray(res?.errors) ? res.errors : []).map((e: any) => (typeof e === 'string' ? e : e?.message || [e?.field, e?.code].filter(Boolean).join(' '))).filter(Boolean);
+  const status = err.trim().split('\n').pop() || `gh exited ${code}`;
+  if (errors.length) return `${errors.join('; ')} (${status.replace(/^gh: /, '')})`;
+  return status || out.trim();
+}
+
+/** The 422 for a second pending review, said so you can act on it. Exported for tests. */
+export function pendingDraftMessage(draft: { html_url?: string; commit_id?: string } | undefined): string {
+  const where = draft?.html_url ? ` (${draft.html_url}${draft.commit_id ? `, started at ${draft.commit_id.slice(0, 7)}` : ''})` : '';
+  return `You have an unsent draft review on GitHub${where}, and GitHub allows only one per PR. Submit or delete that draft on GitHub, then submit here again. Your comments are still saved here.`;
 }
 
 /** Files an issue in a PR's repo. Only the follow-up issue form on the PR page calls this, after a confirm. */
