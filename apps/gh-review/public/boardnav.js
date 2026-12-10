@@ -45,3 +45,29 @@ export function nearestTo(y, boxes) {
   });
   return best;
 }
+
+/** The lane id for PRs in no stack, when the board is grouped by stack. */
+export const LOOSE = 'unstacked';
+
+/**
+ * The board grouped by stack: one lane per stack with a card in `cards`, the stack with the newest
+ * activity first, then one lane (`LOOSE`) for PRs in no stack. A lane's `cells` maps a stage key to
+ * its cards: a stack's bottom layer first, loose PRs newest first. `cards` come newest first.
+ */
+export function swimlanes(cards, stacks, stageKey) {
+  const lanes = new Map();
+  for (const p of cards) {
+    const s = stacks.get(p.url);
+    const id = s ? s.id : LOOSE;
+    if (!lanes.has(id)) lanes.set(id, { id, stack: s ?? null, cards: [] });
+    lanes.get(id).cards.push(p);
+  }
+  const out = [...lanes.values()].filter((l) => l.id !== LOOSE);
+  if (lanes.has(LOOSE)) out.push(lanes.get(LOOSE));
+  for (const l of out) {
+    if (l.stack) l.cards.sort((a, b) => stacks.get(a.url).index - stacks.get(b.url).index);
+    l.cells = {};
+    for (const p of l.cards) (l.cells[stageKey(p)] ??= []).push(p);
+  }
+  return out;
+}
