@@ -231,7 +231,7 @@ function renderBoard(v) {
       }
       const hidden = c.cards.length - Math.min(c.cards.length, c.shown);
       const more = hidden ? `<button class="more" data-more="${c.key}"><kbd>→</kbd>${hidden} more</button>` : state.expanded.has(c.key) && c.cards.length > SHOW ? `<button class="more" data-more="${c.key}"><kbd>←</kbd>fewer</button>` : '';
-      return `<div class="col s-${c.key}" data-col="${c.key}"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
+      return `<div class="col s-${c.key}" data-col="${c.key}"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d" title="${esc(c.rule)}">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
     })
     .join('')}${doneCol()}</div>`;
   main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
