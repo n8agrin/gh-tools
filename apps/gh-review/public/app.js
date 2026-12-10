@@ -206,7 +206,7 @@ function row(p, stack) {
   <div class="row grid${picked ? ' picked' : ''}${isSkipped(p) ? ' aside' : ''}${p.left ? ` left ${p.left}` : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${p.url === state.selected}">
     <span class="check" title="Select  space" data-pick>${picked ? '✓' : ''}</span>
     <span class="av" title="@${esc(p.author)}" style="${avatar(p.author)}"></span>
-    <span class="pr">${badge}${p.left ? `<span class="moved ${p.left}">${LEFT_WORD[p.left]}</span>` : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}</span>
+    <span class="pr">${badge}${p.left ? `<span class="moved ${p.left}">${LEFT_WORD[p.left]}</span>` : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${p.isDraft ? '<span class="tag">draft</span>' : ''}${isSkipped(p) ? '<button class="bring-back" data-back title="Bring back  x">Bring back</button>' : ''}</span>
     <span class="status ell${busy(p) ? ' busy' : ''}" title="${esc(st.join(' · '))}">${state.live[p.url] ? '<i class="spin"></i>' : ''}${esc(st.join(' · ') || '—')}${livebar(p)}</span>
     <span class="cm r">${p.comments ?? 0}</span>
     <span class="size r mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span>
@@ -272,7 +272,7 @@ function renderList(v) {
     let html = HEAD + (active.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing waiting on your review.</div>`);
     if (left.length) html += `<div class="section cap">${left.length} approved, merged or moved on without you <span style="text-transform:none"><button class="ghost" data-clear-left>Clear all <kbd>⇧X</kbd></button></span></div>` + left.map((p) => row(p)).join('');
     if (state.showSkipped && aside.length) html += `<div class="section cap">Set aside until they change</div>` + drawSections(asideSections, stacks);
-    else if (aside.length) html += `<div class="section cap">${aside.length} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
+    else if (aside.length) html += `<div class="section cap show-aside" data-show-aside role="button">${aside.length} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     const done = doneRows().length;
     if (done) html += `<div class="section cap">${done} done <span style="text-transform:none"><kbd>v</kbd> to show</span></div>`;
     list.innerHTML = html;
@@ -817,9 +817,11 @@ $('#list').addEventListener('click', (e) => {
   const gh = e.target.closest('[data-open]');
   if (gh) return e.preventDefault(), openLink(gh.dataset.open);
   if (e.target.closest('[data-clear-left]')) return clearLeft();
+  if (e.target.closest('[data-show-aside]')) return (state.showSkipped = true), render();
   const r = e.target.closest('.row');
   if (!r) return;
   if (e.target.closest('[data-pick]')) return togglePick(r.dataset.url);
+  if (e.target.closest('[data-back]')) return (state.selected = r.dataset.url), (state.picked = []), skip();
   state.selected = r.dataset.url;
   openPage(current());
 });

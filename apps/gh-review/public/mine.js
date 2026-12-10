@@ -96,7 +96,7 @@ function row(p, stack) {
     <span class="check" title="Select  space" data-pick>${state.picked.includes(p.url) ? '✓' : ''}</span>
     <span class="state-dot" title="${p.isDraft ? 'Draft' : 'Ready for review'}"></span>
     <span class="repo mono" title="${esc(p.repo)}">${esc(p.repo.split('/')[1])}</span>
-    <span class="pr">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}</span>
+    <span class="pr">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="subject ell" title="${esc(p.title)}">${esc(p.title)}</span>${stack ? `<span class="tag mono">${stack.index + 1}/${stack.size}</span>` : ''}${isAside(p) ? '<button class="bring-back" data-back title="Bring back  x">Bring back</button>' : ''}</span>
     <span class="status ell${busy(p) ? ' busy' : ''}" title="${esc(st.join(' · '))}">${live ? '<i class="spin"></i>' : ''}${esc(st.join(' · ') || '—')}${bar}</span>
     <span class="cm r">${p.comments ?? 0}</span>
     <span class="size r mono"><span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span></span>
@@ -138,7 +138,7 @@ function renderList(v) {
   } else {
     let html = HEAD + drawSections(v.active, v.stacks);
     if (state.showAside && v.asideCount) html += `<div class="section cap">Set aside until they change</div>` + drawSections(v.aside, v.stacks);
-    else if (v.asideCount) html += `<div class="section cap">${v.asideCount} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
+    else if (v.asideCount) html += `<div class="section cap show-aside" data-show-aside role="button">${v.asideCount} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     if (v.doneCount) html += `<div class="section cap">${v.doneCount} done <span style="text-transform:none"><kbd>v</kbd> to show</span></div>`;
     list.innerHTML = html;
   }
@@ -157,7 +157,7 @@ function targets() {
 function actionList(multi = state.picked.length > 1) {
   if (multi) return [
     { label: state.showDone ? 'Put back' : 'Mark done', key: 'e', run: () => markDone() },
-    ...(state.showDone ? [] : [{ label: 'Set aside', key: 'x', run: () => setAside() }]),
+    ...(state.showDone ? [] : [{ label: targets().every(isAside) ? 'Bring back' : 'Set aside', key: 'x', run: () => setAside() }]),
   ];
   return [
     { label: 'Open PR page', key: '↵', run: () => openPage() },
@@ -334,21 +334,26 @@ function moveOffOf(prs) {
   state.picked = [];
 }
 
-async function setAside() {
-  const prs = targets();
+async function setAside(prs = targets()) {
   if (!prs.length || state.showDone) return;
-  if (prs.length === 1 && isAside(prs[0])) {
-    const [p] = prs;
-    delete state.aside[p.url];
-    say(`#${p.number} is back in the list`);
-    return post('/api/mine/aside', { url: p.url, updatedAt: null });
-  }
+  // x on PRs that are all aside (shown with h) brings them back; a mix sets the rest aside.
+  if (prs.every(isAside)) return bringBack(prs);
+  prs = prs.filter((p) => !isAside(p));
   if (!state.showAside) moveOffOf(prs);
   else state.picked = [];
   for (const p of prs) state.aside[p.url] = p.updatedAt;
   state.history.push({ kind: 'aside', prs });
   say(`Set aside ${label(prs)} until ${prs.length > 1 ? 'they change' : 'it changes'} · u to undo`);
   await Promise.all(prs.map((p) => post('/api/mine/aside', { url: p.url, updatedAt: p.updatedAt })));
+}
+
+async function bringBack(prs) {
+  for (const p of prs) delete state.aside[p.url];
+  state.picked = [];
+  state.selected = prs[0].url;
+  state.history.push({ kind: 'back', prs });
+  say(`${label(prs)} ${prs.length > 1 ? 'are' : 'is'} back in the list · u to undo`);
+  await Promise.all(prs.map((p) => post('/api/mine/aside', { url: p.url, updatedAt: null })));
 }
 
 // Local only, like set aside: nothing goes to GitHub.
@@ -372,6 +377,11 @@ async function undo() {
   const last = state.history.pop();
   if (!last) return undoFromPage();
   const { kind, prs } = last;
+  if (kind === 'back') {
+    for (const p of prs) state.aside[p.url] = p.updatedAt;
+    say(`Set ${label(prs)} aside again`);
+    return Promise.all(prs.map((p) => post('/api/mine/aside', { url: p.url, updatedAt: p.updatedAt })));
+  }
   for (const p of prs) delete state[kind][p.url];
   state.selected = prs[0].url;
   say(`${label(prs)} ${prs.length > 1 ? 'are' : 'is'} back in the list`);
@@ -467,8 +477,10 @@ $('#done').addEventListener('click', () => markDone());
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#list').addEventListener('click', (e) => {
   const r = e.target.closest('.row');
+  if (e.target.closest('[data-show-aside]')) return (state.showAside = true), render();
   if (!r) return;
   if (e.target.closest('[data-pick]')) return togglePick(r.dataset.url);
+  if (e.target.closest('[data-back]')) return bringBack(state.prs.filter((p) => p.url === r.dataset.url));
   state.selected = r.dataset.url;
   openPage(current());
 });
