@@ -73,3 +73,12 @@ header .needs i { width: 7px; height: 7px; border-radius: 50%; background: curre
 /* GitHub's auto-merge is on: it merges by itself once checks and reviews allow, so it's on its way out. */
 .card.auto { border-left: 3px solid var(--auto); padding-left: 9px; }
 .card .m1 .auto-tag { flex-shrink: 0; font-size: 9.5px; line-height: 14px; padding: 0 4px; border-radius: 3px; color: var(--auto); border: 1px solid color-mix(in srgb, var(--auto) 45%, transparent); text-transform: uppercase; letter-spacing: .04em; }
+
+/* Why a Blocked card is blocked: one badge per reason, each its own colour so a column scans at a glance. */
+.card .bb { flex-shrink: 0; --c: var(--red); font-size: 10.5px; line-height: 16px; padding: 0 6px; border-radius: 3px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.card .bb.b-conflict { --c: var(--amber); }
+.card .bb.b-changes { --c: var(--calm); }
+.card .bb.b-stuck { --c: var(--auto); }
+.card .bb.b-security { color: var(--bg); background: var(--red); border-color: var(--red); }
+/* Three badges don't fit beside the CI dot and age in a narrow column, so that row may wrap. */
+.card .m2:has(.bb) { flex-wrap: wrap; row-gap: 4px; }

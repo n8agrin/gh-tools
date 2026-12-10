@@ -71,7 +71,16 @@ function age(iso) {
 }
 
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
-const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false };
+const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false, blockers: [] };
+/** Badge text and title for each reason a card is Blocked (`blockers` from src/stage.ts). */
+const BLOCKER = {
+  ci: ['CI', 'CI is failing'],
+  conflict: ['Conflict', 'It conflicts with its base'],
+  changes: ['Changes requested', 'A reviewer requested changes'],
+  security: ['Security', 'relay found a security problem'],
+  stuck: ['Relay stuck', 'relay review stopped at its round cap'],
+};
+const blockerLabels = (p) => (stageOf(p).blockers ?? []).map((b) => BLOCKER[b]?.[0] ?? b);
 /** The newest relay run started from here on this PR, if any. */
 const relayRun = (p) => relayRunOf(state.runs, p.url);
 /** relay has run once its labels are on the PR, or a run started here finished before GitHub caught up. */
@@ -79,7 +88,7 @@ const relayRan = (p) => stageOf(p).relayRan || relayRun(p)?.status === 'done';
 
 const matches = (p) => {
   const q = state.filter.trim().toLowerCase();
-  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...(p.autoMerge ? ['auto-merge'] : []), ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
+  return !q || [p.title, p.repo, `#${p.number}`, stageOf(p).key, ...blockerLabels(p), ...(p.autoMerge ? ['auto-merge'] : []), ...p.labels, ...p.waitingOn].some((s) => s.toLowerCase().includes(q));
 };
 
 /** The columns, each with its cards in order, and the flat order the keys walk. */
@@ -108,8 +117,8 @@ function note(p) {
   if (run) return { busy: true, text: run.action === 'relay' && relayStep(run) ? `${run.label} · ${relayStep(run)}` : `${run.label.replace(/\?$/, '').toLowerCase()} running` };
   const s = stageOf(p);
   const bits = [];
-  if (s.key === 'blocked') bits.push(p.ci === 'failure' ? 'CI failing' : p.mergeable === 'CONFLICTING' ? 'conflicts' : p.reviewDecision === 'CHANGES_REQUESTED' ? 'changes requested' : 'relay');
-  else if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
+  // Blocked cards name their reasons as badges, so the note says nothing about them.
+  if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
   else if (s.secondApproval) bits.push('needs a second approval');
   else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`, ...(p.ci === 'pending' ? ['CI running'] : []));
   // Asked but still on you: say what's holding it, so it doesn't read like Out for review.
@@ -151,7 +160,7 @@ function card(p, stack) {
   return `<div class="card${p.isDraft ? ' draft' : ''}${p.autoMerge ? ' auto' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
     <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}${p.autoMerge ? '<span class="auto-tag" title="GitHub auto-merge is on: it merges by itself once checks and reviews allow">auto-merge</span>' : ''}</div>
     <div class="ttl" title="${esc(p.title)}">${esc(p.title)}</div>
-    <div class="m2"><span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
+    <div class="m2">${(s.blockers ?? []).map((b) => `<span class="bb b-${esc(b)}" title="${esc(BLOCKER[b]?.[1] ?? b)}">${esc(BLOCKER[b]?.[0] ?? b)}</span>`).join('')}<span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
     ${open}
   </div>`;
 }
