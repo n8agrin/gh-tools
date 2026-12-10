@@ -103,10 +103,10 @@ test("relay's labels: risk on the card, its blockers, its clean review as a pass
   expect(stageOf({ ...relay('risk-high', 'approved'), reviewDecision: 'APPROVED' }, clean).key).toBe('ship');
 });
 
-test('a blocked PR lists every reason it is blocked, in order, and the why names them all', () => {
+test('a blocked PR lists every reason it is blocked, most urgent first, and the why names them all', () => {
   const s = stageOf({ ...pr({ ci: 'failure', mergeable: 'CONFLICTING' }), labels: ['relay:security-open', 'relay:review-stuck'] } as any, clean);
-  expect(s.blockers).toEqual(['ci', 'conflict', 'security', 'stuck']);
-  expect(s.why).toStartWith('CI is failing, and it conflicts with its base, and relay found a security problem');
+  expect(s.blockers).toEqual(['security', 'ci', 'conflict', 'stuck']);
+  expect(s.why).toStartWith('relay found a security problem, and CI is failing, and it conflicts with its base');
   expect(stageOf(pr({ reviewDecision: 'CHANGES_REQUESTED' }), clean).blockers).toEqual(['changes']);
   expect(stageOf(pr(), clean).blockers).toEqual([]);
 });

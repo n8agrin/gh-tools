@@ -80,6 +80,12 @@ const BLOCKER = {
   security: ['Security', 'relay found a security problem'],
   stuck: ['Relay stuck', 'relay review stopped at its round cap'],
 };
+const badge = (b) => `<span class="bb b-${esc(b)}">${esc(BLOCKER[b]?.[0] ?? b)}</span>`;
+/** Top right of a Blocked card: the most urgent reason, with the others stacked behind it and listed on hover, so the card never grows. */
+const blockers = (bs) =>
+  bs.length
+    ? `<span class="blk${bs.length > 1 ? ` n${Math.min(bs.length, 3)}` : ''}" aria-label="${esc(bs.map((b) => BLOCKER[b]?.[0] ?? b).join(', '))}">${badge(bs[0])}<span class="pop">${bs.map((b) => `<span title="${esc(BLOCKER[b]?.[1] ?? b)}">${badge(b)}</span>`).join('')}</span></span>`
+    : '';
 const blockerLabels = (p) => (stageOf(p).blockers ?? []).map((b) => BLOCKER[b]?.[0] ?? b);
 /** The newest relay run started from here on this PR, if any. */
 const relayRun = (p) => relayRunOf(state.runs, p.url);
@@ -117,7 +123,7 @@ function note(p) {
   if (run) return { busy: true, text: run.action === 'relay' && relayStep(run) ? `${run.label} · ${relayStep(run)}` : `${run.label.replace(/\?$/, '').toLowerCase()} running` };
   const s = stageOf(p);
   const bits = [];
-  // Blocked cards name their reasons as badges, so the note says nothing about them.
+  // Blocked cards name their reasons in a badge at the top right, so the note says nothing about them.
   if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
   else if (s.secondApproval) bits.push('needs a second approval');
   else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`, ...(p.ci === 'pending' ? ['CI running'] : []));
@@ -158,9 +164,9 @@ function card(p, stack) {
        </div>`
     : '';
   return `<div class="card${p.isDraft ? ' draft' : ''}${p.autoMerge ? ' auto' : ''}" role="option" data-url="${esc(p.url)}" aria-selected="${selected}">
-    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}${p.autoMerge ? '<span class="auto-tag" title="GitHub auto-merge is on: it merges by itself once checks and reviews allow">auto-merge</span>' : ''}</div>
+    <div class="m1">${p.isDraft ? '<span class="tag draft-tag">Draft</span>' : ''}<span class="ref mono">${esc(p.repo.split('/')[1])}#${p.number}</span>${stack ? `<span class="stk mono" title="stack of ${stack.size}, bottom first">${stack.index + 1}/${stack.size}</span>` : ''}${p.autoMerge ? '<span class="auto-tag" title="GitHub auto-merge is on: it merges by itself once checks and reviews allow">auto-merge</span>' : ''}${blockers(s.blockers ?? [])}</div>
     <div class="ttl" title="${esc(p.title)}">${esc(p.title)}</div>
-    <div class="m2">${(s.blockers ?? []).map((b) => `<span class="bb b-${esc(b)}" title="${esc(BLOCKER[b]?.[1] ?? b)}">${esc(BLOCKER[b]?.[0] ?? b)}</span>`).join('')}<span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
+    <div class="m2"><span class="note${n.busy ? ' busy' : ''}">${n.busy ? '<i class="spin"></i>' : ''}${esc(n.text)}</span><i class="ci ${p.ci ?? ''}" title="CI ${p.ci ?? 'none'}"></i><span class="ag" title="updated ${new Date(p.updatedAt).toLocaleString()}">${age(p.updatedAt)}</span></div>
     ${open}
   </div>`;
 }
