@@ -3,6 +3,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks, groupStacks } from './stacks.js';
+import { redraw, revealer } from './scroll.js';
 
 const state = {
   prs: [],
@@ -124,25 +125,28 @@ const errorHint = (err) =>
   : /HTTP 401|token|auth|login/i.test(err) ? 'Your gh login looks expired. Run <code>gh auth refresh -h github.com</code>, then press <kbd>r</kbd>.'
   : 'Press <kbd>r</kbd> to try again.';
 
+const reveal = revealer(() => $('#list'));
+
 function renderList(v) {
   const list = $('#list');
+  let html;
   if (state.error && !state.prs.length) {
-    list.innerHTML = `<div class="empty">Couldn't load your PRs<br><pre>${esc(state.error)}</pre><div>${errorHint(state.error)}</div></div>`;
+    html = `<div class="empty">Couldn't load your PRs<br><pre>${esc(state.error)}</pre><div>${errorHint(state.error)}</div></div>`;
   } else if (state.loading && !state.prs.length) {
-    list.innerHTML = `<div class="empty">Loading your PRs…</div>`;
+    html = `<div class="empty">Loading your PRs…</div>`;
   } else if (state.showDone) {
     const head = `<div class="section cap">Done until a new commit lands, newest first <span style="text-transform:none"><kbd>v</kbd> back to your PRs</span></div>`;
-    list.innerHTML = HEAD + head + (v.all.length ? drawSections(v.active, v.stacks) : `<div class="empty"><b>0</b>${state.filter ? 'Nothing done matches that filter.' : 'Nothing done. <kbd>e</kbd> marks the selected PR done.'}</div>`);
+    html = HEAD + head + (v.all.length ? drawSections(v.active, v.stacks) : `<div class="empty"><b>0</b>${state.filter ? 'Nothing done matches that filter.' : 'Nothing done. <kbd>e</kbd> marks the selected PR done.'}</div>`);
   } else if (!v.all.length) {
-    list.innerHTML = `<div class="empty"><b>0</b>${state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `No open PRs of yours left.${v.asideCount ? ` ${v.asideCount} set aside, <kbd>h</kbd> shows them.` : ''}${v.doneCount ? ` ${v.doneCount} done, <kbd>v</kbd> shows them.` : ''}`}</div>`;
+    html = `<div class="empty"><b>0</b>${state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `No open PRs of yours left.${v.asideCount ? ` ${v.asideCount} set aside, <kbd>h</kbd> shows them.` : ''}${v.doneCount ? ` ${v.doneCount} done, <kbd>v</kbd> shows them.` : ''}`}</div>`;
   } else {
-    let html = HEAD + drawSections(v.active, v.stacks);
+    html = HEAD + drawSections(v.active, v.stacks);
     if (state.showAside && v.asideCount) html += `<div class="section cap">Set aside until they change</div>` + drawSections(v.aside, v.stacks);
     else if (v.asideCount) html += `<div class="section cap show-aside" data-show-aside role="button">${v.asideCount} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     if (v.doneCount) html += `<div class="section cap">${v.doneCount} done <span style="text-transform:none"><kbd>v</kbd> to show</span></div>`;
-    list.innerHTML = html;
   }
-  list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  redraw(list, html);
+  reveal.show();
 }
 
 const current = () => visible().all.find((p) => p.url === state.selected);
@@ -424,7 +428,7 @@ function setTheme(theme) {
   render();
 }
 
-document.addEventListener('keydown', (e) => {
+function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (state.help) {
     if (e.key === 'Escape' || e.key === '?') (e.preventDefault(), (state.help = false), renderHelp());
@@ -470,9 +474,11 @@ document.addEventListener('keydown', (e) => {
     '?': () => ((state.help = true), renderHelp()),
   }[e.key];
   if (fn) (e.preventDefault(), fn());
-});
+}
 
-$('#search').addEventListener('input', (e) => ((state.filter = e.target.value), render()));
+document.addEventListener('keydown', (e) => reveal.by(() => onKey(e)));
+
+$('#search').addEventListener('input', (e) => reveal.by(() => ((state.filter = e.target.value), render())));
 $('#done').addEventListener('click', () => markDone());
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#list').addEventListener('click', (e) => {
