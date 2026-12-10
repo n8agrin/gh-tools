@@ -46,9 +46,6 @@
 
 /* Three or more cards from one stack in a column get a ladder line above them. */
 .ladder { display: flex; align-items: center; gap: 6px; padding: 4px 2px 0; font-size: 11px; color: var(--muted); }
-.ladder .pips { display: inline-flex; gap: 3px; }
-.ladder .pip { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
-.ladder .pip.full { background: currentColor; }
 .ladder .n { margin-left: auto; }
 .more { display: flex; gap: 6px; align-items: center; padding: 4px 2px; font-size: 12px; color: var(--faint); background: none; border: 0; cursor: pointer; text-align: left; }
 .more:hover { color: var(--text); }
@@ -92,3 +89,35 @@ header .needs i { width: 7px; height: 7px; border-radius: 50%; background: curre
 .card .blk .pop { display: none; position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; flex-direction: column; align-items: flex-end; gap: 5px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
 .card .blk .pop > span { display: flex; }
 .card .blk:hover .pop { display: flex; }
+
+/* Grouped by stack (g): the lanes become columns of a grid, cut into one row per stack, like GitHub
+   Projects' group by. The lane headers stick to the top; each row's bar spans every lane and folds. */
+.cols.grouped { align-items: flex-start; }
+/* Done keeps one lane's width beside the grid, and folds the same way. */
+.cols.grouped > .col.s-done:not(.folded) { flex: 1 1 0; }
+.swim-wrap { flex: var(--lanes, 5) 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.swim { display: grid; grid-template-columns: repeat(var(--lanes), minmax(0, 1fr)); min-width: calc(var(--lanes) * 202px - 12px); column-gap: 12px; padding-bottom: 16px; }
+.swim .gh { position: sticky; top: -14px; z-index: 3; padding-top: 14px; margin-top: -14px; background: var(--bg); }
+.swim .gh .colh { padding-bottom: 8px; }
+.swim .cell { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 14px; min-width: 0; }
+.laneh { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 6px; padding: 6px 8px; font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+.laneh.folded { margin-bottom: 2px; }
+.laneh .fold { display: flex; align-items: center; gap: 8px; padding: 0; font: inherit; color: var(--strong); background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.laneh .fold b { font-weight: 600; }
+.laneh .chev { width: 0; height: 0; border: 4px solid transparent; border-top: 5px solid var(--muted); border-bottom: 0; transition: transform .1s; }
+.laneh.folded .chev { transform: rotate(-90deg); }
+.laneh .n { font-size: 11.5px; color: var(--muted); font-weight: 500; padding: 0 6px; border-radius: 9px; background: var(--bg); }
+.laneh .lt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.laneh .hide { margin-left: auto; flex-shrink: 0; padding: 1px 8px; font-size: 11.5px; opacity: 0; }
+.laneh:hover .hide, .laneh .hide:focus-visible { opacity: 1; }
+.pips { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.pips .pip { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
+.pips .pip.full { background: currentColor; }
+/* Which stacks show: one chip per row, on or off. */
+.lanebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.lanebar .lbl { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; margin-right: 2px; }
+.lanebar .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; font: inherit; font-size: 12px; color: var(--faint); background: transparent; border: 1px dashed var(--line); border-radius: 12px; cursor: pointer; }
+.lanebar .chip.on { color: var(--text); background: var(--panel); border-style: solid; }
+.lanebar .chip .n { color: var(--muted); }
+.lanebar .chip:not(.on) .pips { opacity: .5; }
+.lanebar .all { padding: 2px 8px; font-size: 11.5px; }

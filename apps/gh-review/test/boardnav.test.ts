@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 // @ts-ignore plain JS module shared with the page
-import { columnOrder, keepSelection, nearestTo } from '../public/boardnav.js';
+import { columnOrder, keepSelection, LOOSE, nearestTo, swimlanes } from '../public/boardnav.js';
 // @ts-ignore plain JS module shared with the page
 import { findStacks } from '../public/stacks.js';
 
@@ -29,4 +29,19 @@ test('h and l land on the card level with the selected one', () => {
   expect(nearestTo(300, [[0, 100], [110, 260], [270, 520]])).toBe(2);
   expect(nearestTo(110, [[0, 100], [110, 260]])).toBe(0);
   expect(nearestTo(50, [])).toBe(-1);
+});
+
+test('grouped by stack, each stack is a lane, newest first, its layers bottom first in their stages, loose PRs last', () => {
+  // Newest first: lone 9, layer 2 of stack a, lone 8, layer 1, then stack x's two layers.
+  const cards = [pr(9, 'z', 'main'), pr(2, 'b', 'a'), pr(8, 'y', 'main'), pr(1, 'a', 'main'), pr(5, 'x2', 'x'), pr(4, 'x', 'main')];
+  const stage: Record<number, string> = { 9: 'hunt', 2: 'out', 8: 'ship', 1: 'out', 5: 'hunt', 4: 'blocked' };
+  const lanes = swimlanes(cards, findStacks(cards), (p: any) => stage[p.number]);
+  const nums = (ps: any[] | undefined) => (ps ?? []).map((p) => p.number);
+  expect(lanes.map((l: any) => l.id)).toEqual(['o/app/1', 'o/app/4', LOOSE]);
+  expect(nums(lanes[0].cells.out)).toEqual([1, 2]);
+  expect(nums(lanes[1].cells.hunt)).toEqual([5]);
+  expect(nums(lanes[1].cells.blocked)).toEqual([4]);
+  expect(lanes[2].stack).toBe(null);
+  expect(nums(lanes[2].cells.hunt)).toEqual([9]);
+  expect(nums(lanes[2].cells.ship)).toEqual([8]);
 });

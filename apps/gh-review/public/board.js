@@ -4,7 +4,7 @@
 import { openLink } from './open.js';
 import { watchQueue } from './notify.js';
 import { findStacks } from './stacks.js';
-import { columnOrder, keepSelection, nearestTo } from './boardnav.js';
+import { columnOrder, keepSelection, LOOSE, nearestTo, swimlanes } from './boardnav.js';
 import { relayEnd, relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
 
@@ -18,6 +18,19 @@ const STAGES = [
 ];
 const NEEDS_YOU = ['blocked', 'ship'];
 const SHOW = 8;
+
+function stored(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function store(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
 
 const state = {
   prs: [],
@@ -34,6 +47,10 @@ const state = {
       return true;
     }
   })(),
+  // Grouped by stack: one row per stack across the lanes. Which rows are folded or hidden is remembered by stack.
+  group: stored('boardGroup', false),
+  folded: new Set(stored('boardFolded', [])),
+  hidden: new Set(stored('boardHidden', [])),
   aside: {},
   actions: [],
   runs: [],
@@ -101,6 +118,7 @@ const matches = (p) => {
 function visible() {
   const open = state.prs.filter((p) => !isAside(p) && matches(p));
   const stacks = findStacks(state.prs);
+  if (state.group) return grouped(open, stacks);
   const cols = STAGES.map(([key, label, rule]) => {
     // Newest activity first; a card from a stack sits with the rest of its stack when three or more land here.
     const cards = open.filter((p) => stageOf(p).key === key).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -112,6 +130,96 @@ function visible() {
   });
   const all = cols.flatMap((c) => c.rows);
   return { cols, all, stacks, open };
+}
+
+/**
+ * Grouped by stack: the same columns, cut into one row per stack plus one for the rest. A column's
+ * rows run down the lanes in order, skipping folded and hidden ones, so j and k walk what's drawn.
+ */
+function grouped(open, stacks) {
+  const newest = [...open].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const lanes = swimlanes(newest, stacks, (p) => stageOf(p).key);
+  const shownLanes = lanes.filter((l) => !state.hidden.has(l.id));
+  const cols = STAGES.map(([key, label, rule]) => {
+    const cards = shownLanes.flatMap((l) => l.cells[key] ?? []);
+    const rows = shownLanes.filter((l) => !state.folded.has(l.id)).flatMap((l) => l.cells[key] ?? []);
+    return { key, label, rule, cards, ordered: rows, rows, shown: Infinity };
+  });
+  return { cols, all: cols.flatMap((c) => c.rows), stacks, open, lanes };
+}
+
+/** One pip per layer of a stack, coloured by its stage; layers not on the board stay hollow. */
+function pips(s, stacks) {
+  const byIndex = new Map(state.prs.filter((p) => stacks.get(p.url)?.id === s.id).map((p) => [stacks.get(p.url).index, p]));
+  return Array.from({ length: s.size }, (_, i) => {
+    const p = byIndex.get(i);
+    return `<i class="pip s-${p ? stageOf(p).key : 'hunt'}${p ? ' full' : ''}" title="${p ? esc(`${i + 1}/${s.size} ${STAGES.find(([k]) => k === stageOf(p).key)?.[1] ?? ''}: #${p.number} ${p.title}`) : `${i + 1}/${s.size} not on the board`}"></i>`;
+  }).join('');
+}
+
+/** A lane's name: the repo and the numbers of its PRs on the board, and the bottom one's title. */
+function laneName(l) {
+  if (!l.stack) return { short: 'Unstacked', title: 'PRs in no stack' };
+  const repo = l.cards[0].repo.split('/')[1];
+  const nums = l.cards.map((p) => p.number);
+  const short = `${repo} #${nums.length > 2 ? `${nums[0]}…#${nums.at(-1)}` : nums.join(', #')}`;
+  return { short, title: l.cards[0].title };
+}
+
+/** Pick which stacks show: a chip per lane, on or off. */
+function laneBar(lanes, stacks) {
+  const chips = lanes
+    .map((l) => {
+      const n = laneName(l);
+      const on = !state.hidden.has(l.id);
+      return `<button class="chip${on ? ' on' : ''}" data-lane-show="${esc(l.id)}" aria-pressed="${on}" title="${esc(`${on ? 'Hide' : 'Show'} ${n.short}: ${n.title}`)}">${l.stack ? `<span class="pips">${pips(l.stack, stacks)}</span>` : ''}${esc(n.short)}<span class="n">${l.cards.length}</span></button>`;
+    })
+    .join('');
+  const some = lanes.some((l) => state.hidden.has(l.id));
+  return `<div class="lanebar"><span class="lbl">Stacks</span>${chips}${some ? '<button class="ghost all" data-lanes-all>Show all</button>' : ''}</div>`;
+}
+function renderGrouped(v) {
+  const heads = v.cols.map((c) => `<div class="col s-${c.key} gh"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d" title="${esc(c.rule)}">${esc(c.rule)}</div></div></div>`).join('');
+  const lanes = v.lanes
+    .filter((l) => !state.hidden.has(l.id))
+    .map((l) => {
+      const n = laneName(l);
+      const folded = state.folded.has(l.id);
+      const head = `<div class="laneh${folded ? ' folded' : ''}" data-lane="${esc(l.id)}">
+        <button class="fold" data-lane-fold="${esc(l.id)}" aria-expanded="${!folded}" title="${folded ? 'Unfold' : 'Fold'} this row (c)"><i class="chev"></i><b>${esc(n.short)}</b><span class="n">${l.cards.length}</span></button>
+        ${l.stack ? `<span class="pips" title="stack of ${l.stack.size}, bottom first">${pips(l.stack, v.stacks)}</span>` : ''}
+        <span class="lt" title="${esc(n.title)}">${l.stack ? esc(n.title) : ''}</span>
+        <button class="ghost hide" data-lane-show="${esc(l.id)}" title="Hide this row; Stacks above brings it back">Hide</button>
+      </div>`;
+      if (folded) return head;
+      const cells = v.cols.map((c) => `<div class="cell s-${c.key}" data-col="${c.key}">${(l.cells[c.key] ?? []).map((p) => card(p, v.stacks.get(p.url))).join('')}</div>`).join('');
+      return head + cells;
+    })
+    .join('');
+  const none = v.lanes.length ? '' : '<div class="empty">nothing here</div>';
+  return `<div class="cols grouped" style="--lanes:${v.cols.length}"><div class="swim-wrap">${laneBar(v.lanes, v.stacks)}<div class="swim">${heads}${lanes}</div>${none}</div>${doneCol()}</div>`;
+}
+
+function toggleGroup() {
+  state.group = !state.group;
+  store('boardGroup', state.group);
+  say(state.group ? 'Grouped by stack · c folds the selected row · g to ungroup' : 'Ungrouped');
+}
+
+function toggleSet(set, key, id) {
+  set.has(id) ? set.delete(id) : set.add(id);
+  store(key, [...set]);
+  render();
+}
+
+/** Fold or unfold the row the selected card sits in. */
+function foldCurrent() {
+  if (!state.group) return say('c folds a stack row; press g to group by stack first');
+  const p = current();
+  const stacks = findStacks(state.prs);
+  const id = p ? (stacks.get(p.url)?.id ?? LOOSE) : null;
+  if (!id) return;
+  toggleSet(state.folded, 'boardFolded', id);
 }
 
 /** The one-line status under a title: a run in flight, else the stage's short reason. */
@@ -171,13 +279,7 @@ function card(p, stack) {
 }
 
 function ladder(s, rows, stacks) {
-  // One pip per layer of the stack, coloured by its stage; layers not in the list stay hollow.
-  const byIndex = new Map(state.prs.filter((p) => stacks.get(p.url)?.id === s.id).map((p) => [stacks.get(p.url).index, p]));
-  const pips = Array.from({ length: s.size }, (_, i) => {
-    const p = byIndex.get(i);
-    return `<i class="pip s-${p ? stageOf(p).key : 'hunt'}${p ? ' full' : ''}" title="${p ? esc(`${i + 1}/${s.size} ${stageOf(p).key}`) : `${i + 1}/${s.size}`}"></i>`;
-  }).join('');
-  return `<div class="ladder"><span>Stack of ${s.size}</span><span class="pips">${pips}</span><span class="n">${rows.length} here</span></div>`;
+  return `<div class="ladder"><span>Stack of ${s.size}</span><span class="pips">${pips(s, stacks)}</span><span class="n">${rows.length} here</span></div>`;
 }
 
 /** The Done lane, right of Ship: your PRs merged today, newest first. Its cards open on GitHub and sit outside the keys' walk. */
@@ -222,6 +324,12 @@ function renderBoard(v) {
     main.innerHTML = `<div class="empty">Loading your PRs…</div>`;
     return;
   }
+  $('#group').setAttribute('aria-pressed', state.group);
+  if (state.group) {
+    main.innerHTML = renderGrouped(v);
+    main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return;
+  }
   main.innerHTML = `<div class="cols">${v.cols
     .map((c) => {
       let count = 0;
@@ -260,6 +368,8 @@ const KEYS = [
   [['v', 'm'], 'The same PRs as a list, on My PRs'],
   [['q'], 'Go to the review queue'],
   [['d'], 'Fold or show Done, your PRs merged today'],
+  [['g'], 'Group by stack: a row per stack across the lanes, the rest under Unstacked'],
+  [['c'], "Fold or unfold the selected card's row, when grouped"],
   [['t'], 'Switch between dark and light'],
   [['r'], 'Refresh from GitHub'],
   [['?'], 'Show or hide this list'],
@@ -294,11 +404,11 @@ function render() {
   $('#fetched').classList.toggle('stale', !!stale);
   $('#theme').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
   const needs = open.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
-  $('#needs').innerHTML = `<span><b>${needs}</b>need you</span>${v.cols.filter((c) => NEEDS_YOU.includes(c.key)).map((c) => `<span class="s-${c.key}" title="${esc(c.label)}"><i></i><b>${c.cards.length}</b></span>`).join('')}`;
+  $('#needs').innerHTML = `<span><b>${needs}</b>need you</span>${v.cols.filter((c) => NEEDS_YOU.includes(c.key)).map((c) => `<span class="s-${c.key}" title="${esc(c.label)}"><i></i><b>${open.filter((p) => stageOf(p).key === c.key).length}</b></span>`).join('')}`;
   renderBoard(v);
   const drafts = open.filter((p) => p.isDraft).length;
   $('#status').textContent = state.status || (state.prs.length ? `${plural(open.length, 'open PR')}${drafts ? `, ${drafts} of them ${drafts === 1 ? 'a draft' : 'drafts'}` : ''} · cards don't drag, GitHub sets the stage` : '');
-  const footer = [['h j k l', 'move'], ['↵', 'open'], ['o', 'github'], ['⇧R', 'review'], ['x', 'aside'], ['/', 'filter'], ['v', 'list'], ['?', 'keys']];
+  const footer = [['h j k l', 'move'], ['↵', 'open'], ['o', 'github'], ['⇧R', 'review'], ['x', 'aside'], ['/', 'filter'], ['g', 'stacks'], ['v', 'list'], ['?', 'keys']];
   $('#keys').innerHTML = footer.map(([k, t]) => `<span><kbd>${esc(k)}</kbd>${esc(t)}</span>`).join('');
   renderHelp();
 }
@@ -501,6 +611,8 @@ document.addEventListener('keydown', (e) => {
     m: () => (location.href = '/mine'),
     q: () => (location.href = '/queue'),
     d: () => toggleDone(),
+    g: () => toggleGroup(),
+    c: () => foldCurrent(),
     t: () => setTheme(state.theme === 'dark' ? 'light' : 'dark'),
     Escape: () => state.filter && ((search.value = ''), (state.filter = ''), render()),
     '/': () => search.focus(),
@@ -510,6 +622,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 $('#search').addEventListener('input', (e) => ((state.filter = e.target.value), render()));
+$('#group').addEventListener('click', (e) => (e.currentTarget.blur(), toggleGroup()));
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#board').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
@@ -519,6 +632,11 @@ $('#board').addEventListener('click', (e) => {
     return render();
   }
   if (e.target.closest('[data-done-fold]')) return toggleDone();
+  const fold = e.target.closest('[data-lane-fold]');
+  if (fold) return toggleSet(state.folded, 'boardFolded', fold.dataset.laneFold);
+  const show = e.target.closest('[data-lane-show]');
+  if (show) return toggleSet(state.hidden, 'boardHidden', show.dataset.laneShow);
+  if (e.target.closest('[data-lanes-all]')) return state.hidden.clear(), store('boardHidden', []), render();
   const done = e.target.closest('[data-done-url]');
   if (done) return openLink(done.dataset.doneUrl);
   const c = e.target.closest('.card');
