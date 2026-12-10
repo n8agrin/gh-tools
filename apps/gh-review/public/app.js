@@ -2,6 +2,7 @@
 import { openLink } from './open.js';
 import { findStacks, groupStacks } from './stacks.js';
 import { noteQueue } from './notify.js';
+import { redraw, revealer } from './scroll.js';
 
 const SORTS = {
   oldest: { label: 'Waiting longest', fn: (a, b) => a.requestedAt.localeCompare(b.requestedAt) },
@@ -255,29 +256,32 @@ const errorHint = (err) =>
   : /HTTP 401|token|auth|login/i.test(err) ? 'Your gh login looks expired. Run <code>gh auth refresh -h github.com</code>, then press <kbd>r</kbd>.'
   : 'Press <kbd>r</kbd> to try again.';
 
+const reveal = revealer(() => $('#list'));
+
 function renderList(v) {
   const { active, aside, left, activeSections, asideSections, stacks, all } = v;
   const list = $('#list');
+  let html;
   if (state.error && !state.prs.length) {
-    list.innerHTML = `<div class="empty">Couldn't load your review queue<br><pre>${esc(state.error)}</pre><div>${errorHint(state.error)}</div></div>`;
+    html = `<div class="empty">Couldn't load your review queue<br><pre>${esc(state.error)}</pre><div>${errorHint(state.error)}</div></div>`;
   } else if (state.loading && !state.prs.length) {
-    list.innerHTML = `<div class="empty">Loading your review requests…</div>`;
+    html = `<div class="empty">Loading your review requests…</div>`;
   } else if (state.showDone) {
     const head = `<div class="section cap">Done, newest first <span style="text-transform:none"><kbd>v</kbd> back to the queue</span></div>`;
-    list.innerHTML = HEAD + head + (all.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing done yet. PRs you approve or request changes on land here, and <kbd>e</kbd> marks one done by hand.</div>`);
+    html = HEAD + head + (all.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing done yet. PRs you approve or request changes on land here, and <kbd>e</kbd> marks one done by hand.</div>`);
   } else if (!all.length) {
     const imp = importable();
-    list.innerHTML = `<div class="empty"><b>0</b>${imp ? `Nothing matches. Press <kbd>↵</kbd> or Import to pull ${esc(imp.label)} into the queue.` : state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `Nothing waiting on your review.${aside.length && !state.showSkipped ? ` ${aside.length} set aside, <kbd>h</kbd> shows them.` : ''}`}</div>`;
+    html = `<div class="empty"><b>0</b>${imp ? `Nothing matches. Press <kbd>↵</kbd> or Import to pull ${esc(imp.label)} into the queue.` : state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `Nothing waiting on your review.${aside.length && !state.showSkipped ? ` ${aside.length} set aside, <kbd>h</kbd> shows them.` : ''}`}</div>`;
   } else {
-    let html = HEAD + (active.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing waiting on your review.</div>`);
+    html = HEAD + (active.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing waiting on your review.</div>`);
     if (left.length) html += `<div class="section cap">${left.length} approved, merged or moved on without you <span style="text-transform:none"><button class="ghost" data-clear-left>Clear all <kbd>⇧X</kbd></button></span></div>` + left.map((p) => row(p)).join('');
     if (state.showSkipped && aside.length) html += `<div class="section cap">Set aside until they change</div>` + drawSections(asideSections, stacks);
     else if (aside.length) html += `<div class="section cap">${aside.length} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     const done = doneRows().length;
     if (done) html += `<div class="section cap">${done} done <span style="text-transform:none"><kbd>v</kbd> to show</span></div>`;
-    list.innerHTML = html;
   }
-  list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  redraw(list, html);
+  reveal.show();
 }
 
 // Buckets for the panel's bar charts. Each bar is scaled to the biggest bucket.
@@ -736,7 +740,7 @@ function toggleDirect() {
   render();
 }
 
-document.addEventListener('keydown', (e) => {
+function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (state.help) {
     if (e.key === 'Escape' || e.key === '?') (e.preventDefault(), (state.help = false), renderHelp());
@@ -801,9 +805,11 @@ document.addEventListener('keydown', (e) => {
   };
   const fn = keymap[e.key];
   if (fn) (e.preventDefault(), fn());
-});
+}
 
-$('#search').addEventListener('input', (e) => ((state.filter = e.target.value), render()));
+document.addEventListener('keydown', (e) => reveal.by(() => onKey(e)));
+
+$('#search').addEventListener('input', (e) => reveal.by(() => ((state.filter = e.target.value), render())));
 $('#sorts').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-sort]');
   if (b) setSort(b.dataset.sort);

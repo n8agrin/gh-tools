@@ -7,6 +7,7 @@ import { findStacks } from './stacks.js';
 import { columnOrder, keepSelection, LOOSE, nearestTo, swimlanes } from './boardnav.js';
 import { relayEnd, relayRunOf, relayStep } from './relay.js';
 import { mergedToday } from './merged.js';
+import { redraw, revealer } from './scroll.js';
 
 // Left to right, the same order as STAGES in src/stage.ts: the lanes that need you first, then Out for review and Ship.
 const STAGES = [
@@ -315,6 +316,8 @@ function toggleDone() {
   render();
 }
 
+const reveal = revealer(() => $('#board'));
+
 function renderBoard(v) {
   const main = $('#board');
   if (state.error && !state.prs.length) {
@@ -327,11 +330,12 @@ function renderBoard(v) {
   }
   $('#group').setAttribute('aria-pressed', state.group);
   if (state.group) {
-    main.innerHTML = renderGrouped(v);
-    main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    return;
+    redraw(main, renderGrouped(v), '.card[data-url]');
+    return reveal.show();
   }
-  main.innerHTML = `<div class="cols">${v.cols
+  redraw(
+    main,
+    `<div class="cols">${v.cols
     .map((c) => {
       let count = 0;
       const items = [];
@@ -347,8 +351,10 @@ function renderBoard(v) {
       const more = hidden ? `<button class="more" data-more="${c.key}"><kbd>→</kbd>${hidden} more</button>` : state.expanded.has(c.key) && c.cards.length > SHOW ? `<button class="more" data-more="${c.key}"><kbd>←</kbd>fewer</button>` : '';
       return `<div class="col s-${c.key}" data-col="${c.key}"><div class="colh"><div class="t"><i></i>${esc(c.label)}<span class="n">${c.cards.length}</span></div><div class="d" title="${esc(c.rule)}">${esc(c.rule)}</div></div>${items.join('') || '<div class="empty">nothing here</div>'}${more}</div>`;
     })
-    .join('')}${doneCol()}</div>`;
-  main.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    .join('')}${doneCol()}</div>`,
+    '.card[data-url]',
+  );
+  reveal.show();
 }
 
 const current = () => visible().all.find((p) => p.url === state.selected);
@@ -577,7 +583,7 @@ function setTheme(theme) {
   render();
 }
 
-document.addEventListener('keydown', (e) => {
+function onKey(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (state.help) {
     if (e.key === 'Escape' || e.key === '?') (e.preventDefault(), (state.help = false), renderHelp());
@@ -620,9 +626,11 @@ document.addEventListener('keydown', (e) => {
     '?': () => ((state.help = true), renderHelp()),
   }[e.key];
   if (fn) (e.preventDefault(), fn());
-});
+}
 
-$('#search').addEventListener('input', (e) => ((state.filter = e.target.value), render()));
+document.addEventListener('keydown', (e) => reveal.by(() => onKey(e)));
+
+$('#search').addEventListener('input', (e) => reveal.by(() => ((state.filter = e.target.value), render())));
 $('#group').addEventListener('click', (e) => (e.currentTarget.blur(), toggleGroup()));
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#board').addEventListener('click', (e) => {
