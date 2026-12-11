@@ -95,6 +95,12 @@ export function saveQueue(q: Queue) {
   })();
 }
 
+/** Changes one cached queue row in place, so the page shows what you just did before the next fetch. */
+export function patchQueuedPR(url: string, patch: Partial<ReviewPR>) {
+  const pr = open().query<{ data: string }, [string]>('SELECT data FROM prs WHERE url = ?').get(url);
+  if (pr) open().run('UPDATE prs SET data = ? WHERE url = ?', [JSON.stringify({ ...JSON.parse(pr.data), ...patch }), url]);
+}
+
 export function cachedQueue(): Queue | null {
   const d = open();
   const meta = Object.fromEntries(d.query<{ key: string; value: string }, []>('SELECT key, value FROM meta').all().map((r) => [r.key, r.value]));

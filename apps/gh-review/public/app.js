@@ -133,7 +133,7 @@ function visible() {
   return { active, aside, left, activeSections, asideSections, stacks, all: [...active, ...left, ...(state.showSkipped ? aside : [])] };
 }
 
-const LEFT_WORD = { merged: 'merged', closed: 'closed', approved: 'approved', unrequested: 'moved on' };
+const LEFT_WORD = { merged: 'merged', closed: 'closed', commented: 'reviewed', approved: 'approved', unrequested: 'moved on' };
 
 const REVIEW_WORD = { APPROVED: 'you approved', CHANGES_REQUESTED: 'you requested changes', COMMENTED: 'you commented', DISMISSED: 'your review was dismissed' };
 
@@ -224,6 +224,7 @@ function layerLine(e, stack) {
     : e.state === 'CLOSED' ? 'closed'
     : inList && isSkipped(inList) ? 'set aside'
     : inList && doneEntry(inList) ? 'done'
+    : inList?.left ? (inList.left === 'commented' ? 'you commented' : LEFT_WORD[inList.left])
     : inList ? 'hidden by the filter'
     : REVIEW_WORD[e.myReview] ?? 'not asking you';
   return `<div class="layer grid" data-open="${esc(e.url)}" title="open on GitHub"><span></span><span class="pos mono">${e.position}/${stack.size}</span><span class="ell"><span class="mono">#${e.number}</span>  ${esc(e.title)}</span><span class="why ell">${why}${e.isDraft ? ' · draft' : ''}</span></div>`;
@@ -233,7 +234,7 @@ function drawSections(sections, stacks) {
   return sections
     .map(({ stack, rows }) => {
       if (!stack) return row(rows[0]);
-      const asking = stack.entries ? state.prs.filter((p) => stacks.get(p.url)?.id === stack.id && !doneEntry(p)).length : rows.length;
+      const asking = stack.entries ? state.prs.filter((p) => stacks.get(p.url)?.id === stack.id && !doneEntry(p) && !p.left).length : rows.length;
       const bits = ['bottom first'];
       if (stack.entries) bits.push(`${asking} asking you`);
       else if (rows.length < stack.size) bits.push(`${rows.length} shown`);
@@ -274,7 +275,7 @@ function renderList(v) {
     html = `<div class="empty"><b>0</b>${imp ? `Nothing matches. Press <kbd>↵</kbd> or Import to pull ${esc(imp.label)} into the queue.` : state.filter ? 'Nothing matches that filter. Press <kbd>esc</kbd> to clear it.' : `Nothing waiting on your review.${aside.length && !state.showSkipped ? ` ${aside.length} set aside, <kbd>h</kbd> shows them.` : ''}`}</div>`;
   } else {
     html = HEAD + (active.length ? drawSections(activeSections, stacks) : `<div class="empty"><b>0</b>Nothing waiting on your review.</div>`);
-    if (left.length) html += `<div class="section cap">${left.length} approved, merged or moved on without you <span style="text-transform:none"><button class="ghost" data-clear-left>Clear all <kbd>⇧X</kbd></button></span></div>` + left.map((p) => row(p)).join('');
+    if (left.length) html += `<div class="section cap">${left.length} reviewed, approved, merged or moved on without you <span style="text-transform:none"><button class="ghost" data-clear-left>Clear all <kbd>⇧X</kbd></button></span></div>` + left.map((p) => row(p)).join('');
     if (state.showSkipped && aside.length) html += `<div class="section cap">Set aside until they change</div>` + drawSections(asideSections, stacks);
     else if (aside.length) html += `<div class="section cap show-aside" data-show-aside role="button">${aside.length} set aside <span style="text-transform:none"><kbd>h</kbd> to show</span></div>`;
     const done = doneRows().length;

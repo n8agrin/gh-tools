@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
 import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
-import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
+import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, patchQueuedPR, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
 import { createIssue, fetchComments, fetchDiff, fetchFile, fetchImported, fetchMerged, fetchMine, fetchPR, fetchPulse, fetchViewer, fetchMentions, fetchLabelsAndComment, markThreadRead, setLabel, reviewPayload, submitReview, fetchQueue, parsePRRef, type Merged, type MyPR } from './github';
 import { CONFIG, configFile, EXAMPLE, expand, loadConfig, noCheckout, pageConfig } from './config';
@@ -405,7 +405,10 @@ const server = Bun.serve({
           // Move it to Done now instead of waiting for the next fetch to see the review.
           const review = ({ APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' } as const)[payload.event as 'APPROVE'];
           const pr = cachedPR(body.url);
-          if (review && pr) saveReviewed([{ pr: { ...pr, myReview: review }, review, at: new Date().toISOString() }]);
+          const at = new Date().toISOString();
+          if (review && pr) saveReviewed([{ pr: { ...pr, myReview: review }, review, at }]);
+          // A comment-only review moves it out of the waiting list the same way, until someone asks you again.
+          if (payload.event === 'COMMENT') patchQueuedPR(body.url, { myReview: 'COMMENTED', myReviewAt: at, left: 'commented' });
           return json(res);
         }
         if (pathname === '/api/approve') {
