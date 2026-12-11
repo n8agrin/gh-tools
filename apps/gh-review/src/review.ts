@@ -8,7 +8,7 @@ import { HOME, cachedPR, createReview, finishReview, listReviews, saveStep, view
 import { fetchComments, fetchDiff, fetchPR, type PRDetail } from './github';
 import { findingsNote, parseFindings, saveFindings } from './findings';
 import { appPath, DANGER, expand, loadConfig, noCheckout, ROOT, type Check } from './config';
-import { keepFindings, pathFloor, type RedPath } from './signal';
+import { keepFindings, pathFloor, touches, type RedPath } from './signal';
 import { verifyTaste } from './taste';
 import { verifyGuideNotes } from './guidenotes';
 import { decideLane } from './lane';
@@ -213,7 +213,7 @@ async function runCheck(check: Check, pr: PRDetail, cwd: string, worktrees: stri
   if (check.findings) return String(res.result ?? '') + (await saveToolFindings(check, pr, findingsFile, reviewId));
   if (!schema) return String(res.result ?? '');
   const out = res.structured_output ?? JSON.parse(res.result);
-  if (check.key === 'brief') return JSON.stringify({ ...decideLane(out, floor), floor });
+  if (check.key === 'brief') return JSON.stringify({ ...decideLane(out, floor), floor, touches: touches(pr.files, red) });
   if (check.key === 'check') {
     const kept = { verdict: VERDICTS.includes(out.verdict) ? out.verdict : 'careful', verdict_why: String(out.verdict_why ?? ''), already_said: (out.already_said ?? []).filter((x: unknown) => typeof x === 'string' && x.trim()), findings: keepFindings(out.findings, pr.files.map((f) => f.path)) };
     // A second, skeptical pass tries to disprove each finding against the code.
@@ -457,7 +457,7 @@ export async function startReview(url: string, extras: string[], only: string[] 
       const floor = pathFloor(pr.files.map((f) => f.path), config.red ?? []);
       const out = JSON.parse(hunt.output!);
       const findings = hunt.key === 'relay' ? laneFindings(out) : out.findings;
-      if (prev.ai) set('brief', { output: JSON.stringify({ ...decideLane(prev.ai, floor, findings), floor }) });
+      if (prev.ai) set('brief', { output: JSON.stringify({ ...decideLane(prev.ai, floor, findings), floor, touches: touches(pr.files, config.red ?? []) }) });
     }
 
     // Throw the worktree away. --force because checks may leave scratch files behind.

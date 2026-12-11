@@ -53,6 +53,11 @@ test('the brief carries a risk tier, a red path is never low, and old briefs hav
   expect(readBrief({ ...ai, tier: 'high', tier_why: 'New IAM role.' })).toMatchObject({ tier: 'high', tier_why: 'New IAM role.' });
   expect(readBrief({ ...ai, tier: 'huge' }).tier).toBe('medium');
   expect(readBrief(ai).tier).toBeUndefined();
+  // The impact line rides with the tier; briefs from before it have none.
+  expect(readBrief({ ...ai, tier: 'high', impact: ' Every app renders blank until a revert. ' }).impact).toBe('Every app renders blank until a revert.');
+  expect(readBrief({ ...ai, tier: 'high' })).not.toHaveProperty('impact');
+  // A one-way door lifts low to medium, and the low-tier impact goes with it.
+  expect(readBrief({ ...ai, tier: 'low', impact: 'Nobody would notice.', door: 'one_way', door_why: 'Drops a column.' })).not.toHaveProperty('impact');
   const floor = [{ file: 'billing/charge.ts', why: 'billing' }];
   expect(decideLane({ ...ai, tier: 'low', tier_why: 'tests only' }, floor)).toMatchObject({ tier: 'medium', tier_why: 'Changes billing, which your config marks red.' });
   expect(decideLane({ ...ai, tier: 'high', tier_why: 'x' }, floor).tier).toBe('high');

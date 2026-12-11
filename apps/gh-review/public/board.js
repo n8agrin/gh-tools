@@ -234,7 +234,6 @@ function note(p) {
   const bits = [];
   // Blocked cards name their reasons in a badge at the top right, so the note says nothing about them.
   if (s.key === 'hunt') bits.push(s.stalePass ? 'pass on an older head' : 'no bug pass');
-  else if (s.secondApproval) bits.push('needs a second approval');
   else if (s.key === 'out') bits.push(`on ${p.waitingOn.join(', ')}`, ...(p.ci === 'pending' ? ['CI running'] : []));
   // Asked but still on you: say what's holding it, so it doesn't read like Out for review.
   else if (s.key === 'waiting') bits.push(p.isDraft ? 'draft' : !p.waitingOn.length ? 'nobody asked' : p.labels.includes('relay:needs-human') ? 'ready to test' : 'relay not passed');
