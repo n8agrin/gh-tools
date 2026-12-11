@@ -5,7 +5,7 @@
   --text: #3a3731; --fg: #22201c; --muted: #6e695f; --faint: #9a958a;
   --add: #4f7a45; --del: #a5583f; --add-bg: #e3e9da; --del-bg: #f0e0d8;
   --red: #c4412b; --amber: #a2701c; --green: #55744a; --accent: #22201c;
-  --k-check: #4f74a8; --k-untested: #7a5aa8; --k-taste: #3f8577;
+  --k-check: #4f74a8; --k-untested: #7a5aa8; --k-taste: #3f8577; --sens: #b3611a;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -14,7 +14,7 @@
     --text: #d6d1c4; --fg: #e9e4d7; --muted: #958f82; --faint: #69655c;
     --add: #9db48f; --del: #c79483; --add-bg: #222820; --del-bg: #2b211d;
     --red: #e0654c; --amber: #d29d47; --green: #8fa97f; --accent: #e9e4d7;
-  --k-check: #9cc3ef; --k-untested: #c4a8ef; --k-taste: #8fd1c3;
+  --k-check: #9cc3ef; --k-untested: #c4a8ef; --k-taste: #8fd1c3; --sens: #ec9a52;
     color-scheme: dark;
   }
 }
@@ -23,7 +23,7 @@
   --text: #d6d1c4; --fg: #e9e4d7; --muted: #958f82; --faint: #69655c;
   --add: #9db48f; --del: #c79483; --add-bg: #222820; --del-bg: #2b211d;
   --red: #e0654c; --amber: #d29d47; --green: #8fa97f; --accent: #e9e4d7;
-  --k-check: #9cc3ef; --k-untested: #c4a8ef; --k-taste: #8fd1c3;
+  --k-check: #9cc3ef; --k-untested: #c4a8ef; --k-taste: #8fd1c3; --sens: #ec9a52;
   color-scheme: dark;
 }
 .pr-page { height: 100vh; color: var(--text); font-family: "IBM Plex Sans", -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
@@ -804,6 +804,22 @@ button.btn, #back, #theme, #font { border-radius: 6px; }
 .door.d-one_way { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); }
 .door.d-one_way::before { border-right-width: 4px; }
 .door.d-two_way { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+/* What the diff touches: supporting files, app code, sensitive code, as one bar by lines changed, sensitive files named. */
+.tierwhy { display: block; margin-top: 6px; font-size: 12.5px; }
+.vtouch { grid-column: 1 / -1; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 16px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.vtouch .vtw { display: block; margin-top: 2px; font-size: 15px; font-weight: 600; }
+.vtouch .a-supporting { color: var(--muted); } .vtouch .a-app { color: var(--k-check); } .vtouch .a-sensitive { color: var(--sens); }
+.vtbar { display: flex; gap: 2px; height: 8px; margin-top: 6px; border-radius: 4px; overflow: hidden; }
+.vtbar i { background: currentColor; min-width: 6px; }
+.vtlegend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.vtlegend span { display: inline-flex; align-items: center; gap: 6px; }
+.vtlegend span i { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.vtlegend span em { font-style: normal; color: var(--muted); }
+.vtsens { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin-top: 10px; font-size: 13px; align-items: baseline; }
+.vtsens div { display: contents; }
+.vtsens b { color: var(--sens); font-weight: 600; }
+.vtsens code { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) { .vtouch { grid-template-columns: minmax(0, 1fr); } }
 .vdoor { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line); }
 .vdoor .door { flex: none; }
 .vdoor.d-one_way { background: color-mix(in srgb, var(--red) 6%, transparent); }

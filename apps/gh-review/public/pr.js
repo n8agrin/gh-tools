@@ -811,12 +811,26 @@ const TIER = {
   high: ['High', 'red', 'Review thoroughly', 'One reviewer reads it all'],
 };
 // Under the tier: what could happen if it's wrong, then the line in the diff that sets it. Older briefs have only the second.
-const tierSub = (b) => [b.impact && `<b>If it's wrong:</b> ${t(b.impact)}`, b.tier_why && (b.impact ? `<span class="faint">${t(b.tier_why)}</span>` : t(b.tier_why))].filter(Boolean).join(' ');
+const tierSub = (b) => [b.impact && `<b>If it's wrong:</b> ${t(b.impact)}`, b.tier_why && (b.impact ? `<span class="faint tierwhy">${t(b.tier_why)}</span>` : t(b.tier_why))].filter(Boolean).join(' ');
 // Whether merging can be fully taken back, from the brief: the label and what it means.
 const DOOR = {
   one_way: ['One-way door', "A revert or flag flip won't put everything back"],
   two_way: ['Two-way door', 'A revert or flag flip undoes it'],
 };
+// What the diff touches, from the changed paths (src/signal.ts touches): a bar by lines, the top area as the headline, sensitive files named.
+const AREA = { supporting: 'Supporting', app: 'App code', sensitive: 'Sensitive' };
+function touchRow(tc, kicker = 'vk') {
+  const a = tc?.areas;
+  if (!a) return '';
+  const keys = ['supporting', 'app', 'sensitive'];
+  const top = ['sensitive', 'app', 'supporting'].find((k) => a[k]?.files) ?? 'supporting';
+  const n = (x) => `${x} file${x === 1 ? '' : 's'}`;
+  const bar = keys.filter((k) => a[k]?.files).map((k) => `<i class="a-${k}" style="flex-grow:${Math.max(a[k].lines, 1)}"></i>`).join('');
+  const legend = keys.map((k) => `<span class="a-${k}"><i></i><em>${AREA[k]} · ${n(a[k]?.files ?? 0)}${a[k]?.files ? `, ${(a[k].lines ?? 0).toLocaleString()} lines` : ''}</em></span>`).join('');
+  const short = (f) => f.split('/').slice(-2).join('/');
+  const sens = (tc.sensitive ?? []).map((s) => `<div><b>${esc(s.why)}</b><code title="${esc(s.files.join('\n'))}">${esc(s.files.slice(0, 2).map(short).join(', '))}${s.files.length > 2 ? ` +${s.files.length - 2} more` : ''}</code></div>`).join('');
+  return `<div class="vtouch"><div><span class="${kicker}">What it touches</span><span class="vtw a-${top}">${AREA[top]} · ${n(a[top].files)}</span></div><div><div class="vtbar">${bar}</div><div class="vtlegend">${legend}</div>${sens ? `<div class="vtsens">${sens}</div>` : ''}</div></div>`;
+}
 // A section you open when you want it: claims, conversation and description.
 const foldSection = (id, title, sub, body, open) => `<details class="bsec bfold" id="c-${id}" data-sec="${id}"${open ? ' open' : ''}><summary class="shead"><h2>${esc(title)}</h2>${sub ? `<span class="sub">${sub}</span>` : ''}</summary><div class="sec-body">${body}</div></details>`;
 
@@ -831,7 +845,7 @@ function laneSection(steps, r, a = false) {
   const tier = TIER[b.tier];
   let body = !tier
     ? call
-    : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${tierSub(b) ? `<span class="msub">${tierSub(b)}</span>` : ''}</div><div class="vcell"><span class="kicker">Review</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div></div>`;
+    : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${tierSub(b) ? `<span class="msub">${tierSub(b)}</span>` : ''}</div><div class="vcell"><span class="kicker">Review</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div>${touchRow(b.touches, 'kicker')}</div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   if (lead) body += `<p class="mreason">${lead}</p>`;
   if (b.behavior_change && !/^none/i.test(b.behavior_change)) body += `<p class="mwhy"><b>Behavior change:</b> ${t(b.behavior_change)}</p>`;
@@ -862,7 +876,7 @@ function laneA(b, lane, where) {
   // The door runs the strip's full width under the three cells, so its reason has room.
   const door = DOOR[b.door];
   const band = door ? `<div class="vdoor d-${b.door}"><span class="door d-${b.door}" title="${esc(door[1])}">${esc(door[0])}</span><span class="msub">${b.door_why ? t(b.door_why) : esc(door[1])}</span></div>` : '';
-  let body = `<div class="verdict a t-${LANE_TONE[lane]}" style="--cells:${cells.length}">${cells.join('')}${band}</div>`;
+  let body = `<div class="verdict a t-${LANE_TONE[lane]}" style="--cells:${cells.length}">${cells.join('')}${touchRow(b.touches)}${band}</div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   const change = b.behavior_change && !/^none/i.test(b.behavior_change) ? `<p><b>Behavior change:</b> ${t(b.behavior_change)}</p>` : '';
   if (lead || change) body += `<div class="alead">${lead ? `<p>${lead}</p>` : ''}${change}</div>`;
