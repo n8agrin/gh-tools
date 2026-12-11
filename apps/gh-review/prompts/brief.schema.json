@@ -3,6 +3,7 @@
   "properties": {
     "lane": { "type": "string", "enum": ["approve", "answer", "read", "block"] },
     "tier": { "type": "string", "enum": ["low", "medium", "high"] },
+    "impact": { "type": "string", "description": "if this merges as reviewed and is wrong, what a customer sees and how it ends; one concrete sentence" },
     "tier_why": { "type": "string", "description": "the one thing in the diff that sets the tier, one sentence" },
     "door": { "type": "string", "enum": ["one_way", "two_way"], "description": "one_way when a revert or flag flip would not put everything back" },
     "door_why": { "type": "string", "description": "for one_way what stays behind after a revert, for two_way how it is undone; one sentence" },
@@ -78,5 +79,5 @@
       }
     }
   },
-  "required": ["lane", "tier", "tier_why", "door", "door_why", "intent", "kind", "behavior_change", "decisions", "claims", "groups", "raises", "lowers", "fixes"]
+  "required": ["lane", "tier", "impact", "tier_why", "door", "door_why", "intent", "kind", "behavior_change", "decisions", "claims", "groups", "raises", "lowers", "fixes"]
 }

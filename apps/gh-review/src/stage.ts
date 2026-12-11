@@ -21,8 +21,6 @@ export interface Stage {
   stalePass: boolean;
   /** relay's risk tier from its relay:risk-* label, when it has one. */
   risk?: Tier;
-  /** Approved once, waiting for the second approval relay's high tier needs. */
-  secondApproval?: boolean;
   /** relay's pipeline has run on the PR at least once, so the board offers to run it again. */
   relayRan: boolean;
   /** Every reason a Blocked PR is blocked, most urgent first: the board shows the first and lists the rest on hover. Empty outside Blocked. */
@@ -129,14 +127,8 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   // With auto-merge on, GitHub merges it by itself, so the card doesn't ask you to.
   const ship = (why: string): Stage => (pr.autoMerge ? { ...base, key: 'ship', next: 'await', why: `${why} Auto-merge is on, so GitHub merges it once it can.` } : { ...base, key: 'ship', next: 'merge', why: `${why} It can merge now.` });
   if (!pr.isDraft && relay.approved) return ship(`relay is done and the approvals are in on the head, ${ciWord(pr.ci)}.`);
+  // One approval is enough at every tier: relay's tier says how closely that one reviewer reads.
   if (!pr.isDraft && pr.reviewDecision === 'APPROVED') {
-    // GitHub's approval may be one person's; relay's high tier needs two on the head.
-    if (relay.risk === 'high' && (pr.approvals ?? 0) < 2) {
-      const why = 'Approved, but relay rates it high risk, which needs a second approval.';
-      const still = stillOnYou(pr, relay);
-      if (pr.waitingOn.length && !still) return { ...base, key: 'out', next: 'await', secondApproval: true, why: `${why} Waiting on ${pr.waitingOn.join(', ')}.` };
-      return { ...base, key: 'waiting', next: 'nudge', secondApproval: true, why: `${why}${pr.waitingOn.length ? ` Waiting on ${pr.waitingOn.join(', ')}, but ${still}.` : ''}` };
-    }
     return ship(`Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}.`);
   }
   // Out for review: ready, someone else asked or assigned, and relay passed with nothing left for you to test.

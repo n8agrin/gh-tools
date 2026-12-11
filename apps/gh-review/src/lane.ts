@@ -43,7 +43,7 @@ export interface Fix {
   where: string;
 }
 
-/** How much review the PR needs, on relay's scale: low is one light pass, medium one full review, high two. */
+/** What a customer goes through if the PR is wrong, on relay's scale; the one reviewer approves (low), skims (medium) or reads it all (high). */
 export type Tier = 'low' | 'medium' | 'high';
 export const TIERS: Tier[] = ['low', 'medium', 'high'];
 /** Whether merging can be fully taken back: one_way leaves something a revert or flag flip can't undo. */
@@ -56,6 +56,8 @@ export interface Brief {
   tier?: Tier;
   /** The one thing in the diff that sets the tier. */
   tier_why?: string;
+  /** If it merges as reviewed and is wrong, what a customer sees. Missing on briefs from before it was asked for. */
+  impact?: string;
   /** Missing on runs from before the brief judged one. */
   door?: Door;
   /** For one_way what stays behind after a revert; for two_way how it is undone. */
@@ -101,6 +103,7 @@ export function readBrief(ai: any): Brief {
   return {
     lane,
     ...(tier ? { tier, tier_why: lifted ? `A one-way door, so never low: ${str(ai?.door_why)}` : str(ai?.tier_why) } : {}),
+    ...(tier && str(ai?.impact) ? { impact: str(ai?.impact) } : {}),
     ...(door ? { door, door_why: str(ai?.door_why) } : {}),
     intent: str(ai?.intent),
     kind: str(ai?.kind),

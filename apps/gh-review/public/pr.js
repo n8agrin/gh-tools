@@ -804,12 +804,14 @@ function mergeSection(steps, r) {
 }
 
 // The lane, the intent and the decisions that need you, front and center.
-// The brief's risk tier and the reviewer count it asks for (low, medium, high).
+// The brief's risk tier and what it asks of the one reviewer (low, medium, high).
 const TIER = {
-  low: ['Low', 'green', '1 light pass', 'One reviewer; a skim is enough'],
-  medium: ['Medium', 'yellow', '1 full review', 'One reviewer reads it all'],
-  high: ['High', 'red', '2 full reviews', 'Two reviewers read it all'],
+  low: ['Low', 'green', 'Approve', 'A customer wouldn\'t notice if it\'s wrong'],
+  medium: ['Medium', 'yellow', 'Skim and approve', 'One reviewer, a quick read'],
+  high: ['High', 'red', 'Review thoroughly', 'One reviewer reads it all'],
 };
+// Under the tier: what could happen if it's wrong, then the line in the diff that sets it. Older briefs have only the second.
+const tierSub = (b) => [b.impact && `<b>If it's wrong:</b> ${t(b.impact)}`, b.tier_why && (b.impact ? `<span class="faint">${t(b.tier_why)}</span>` : t(b.tier_why))].filter(Boolean).join(' ');
 // Whether merging can be fully taken back, from the brief: the label and what it means.
 const DOOR = {
   one_way: ['One-way door', "A revert or flag flip won't put everything back"],
@@ -829,7 +831,7 @@ function laneSection(steps, r, a = false) {
   const tier = TIER[b.tier];
   let body = !tier
     ? call
-    : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${b.tier_why ? `<span class="msub">${t(b.tier_why)}</span>` : ''}</div><div class="vcell"><span class="kicker">Reviewers</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div></div>`;
+    : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${tierSub(b) ? `<span class="msub">${tierSub(b)}</span>` : ''}</div><div class="vcell"><span class="kicker">Review</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div></div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   if (lead) body += `<p class="mreason">${lead}</p>`;
   if (b.behavior_change && !/^none/i.test(b.behavior_change)) body += `<p class="mwhy"><b>Behavior change:</b> ${t(b.behavior_change)}</p>`;
@@ -856,7 +858,7 @@ function laneSection(steps, r, a = false) {
 function laneA(b, lane, where) {
   const tier = TIER[b.tier];
   const cell = (label, word, tone, sub, cls = '') => `<div class="vcell ${cls}"><span class="vk">${label}</span><span class="vword${tone ? ` c-${tone}` : ''}">${esc(word)}</span>${sub ? `<span class="msub">${sub}</span>` : ''}</div>`;
-  const cells = [tier && cell('Risk', tier[0], tier[1], b.tier_why ? t(b.tier_why) : ''), tier && cell('Reviewers', tier[2], '', esc(tier[3])), cell('Your call', LANE[lane], LANE_TONE[lane], esc(LANE_SUB[lane]), 'call')].filter(Boolean);
+  const cells = [tier && cell('Risk', tier[0], tier[1], tierSub(b)), tier && cell('Review', tier[2], '', esc(tier[3])), cell('Your call', LANE[lane], LANE_TONE[lane], esc(LANE_SUB[lane]), 'call')].filter(Boolean);
   // The door runs the strip's full width under the three cells, so its reason has room.
   const door = DOOR[b.door];
   const band = door ? `<div class="vdoor d-${b.door}"><span class="door d-${b.door}" title="${esc(door[1])}">${esc(door[0])}</span><span class="msub">${b.door_why ? t(b.door_why) : esc(door[1])}</span></div>` : '';

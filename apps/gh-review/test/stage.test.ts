@@ -102,15 +102,9 @@ test("relay's labels: risk on the card, its blockers, its clean review as a pass
   expect(stageOf(relay('generated', 'reviewing'), clean).relayRan).toBe(true);
   expect(stageOf(relay('security-clean'), clean).relayRan).toBe(true);
   expect(stageOf(relay('needs-human'), clean).why).toStartWith('Ready for you to test.');
-  // GitHub's approval isn't enough for relay's high tier.
-  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean)).toMatchObject({ key: 'waiting', secondApproval: true, why: expect.stringContaining('second approval') });
-  // With a second reviewer asked and relay passed, it's out for review.
-  expect(stageOf({ ...relay('risk-high', 'review-clean'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'] }, clean)).toMatchObject({ key: 'out', secondApproval: true });
-  expect(stageOf({ ...relay('risk-high', 'review-clean'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'], ci: 'pending' }, clean).key).toBe('out');
-  // ...but if it's still on you, it waits and says why.
-  expect(stageOf({ ...relay('risk-high', 'review-clean'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'], isDraft: true }, clean)).toMatchObject({ key: 'waiting', why: expect.stringContaining('still a draft') });
-  expect(stageOf({ ...relay('risk-high', 'review-clean', 'needs-human'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'] }, clean).key).toBe('waiting');
-  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 2 }, clean).key).toBe('ship');
+  // One approval ships at every tier, high included: the tier asks for a closer read, not a second person.
+  expect(stageOf({ ...relay('risk-high'), reviewDecision: 'APPROVED', approvals: 1 }, clean).key).toBe('ship');
+  expect(stageOf({ ...relay('risk-high', 'review-clean'), reviewDecision: 'APPROVED', approvals: 1, waitingOn: ['@sam'] }, clean).key).toBe('ship');
   expect(stageOf({ ...relay('risk-high', 'approved'), reviewDecision: 'APPROVED' }, clean).key).toBe('ship');
 });
 
