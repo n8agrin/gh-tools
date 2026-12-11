@@ -37,16 +37,19 @@ export interface ReviewPR {
   defaultBranch: string;
   /** GitHub's own stack, when the author made one. Holds every layer, not just the ones asking you. */
   stack: NativeStack | null;
-  /** Your latest review, e.g. COMMENTED. A PR you only commented on still waits on you. */
+  /** Your latest review, e.g. COMMENTED. */
   myReview: string | null;
+  /** When you left that review. */
+  myReviewAt?: string | null;
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   /** You pulled it in yourself (say, it merged before you got to it) rather than being asked. */
   imported?: boolean;
   /**
    * It left your requests without your review: someone else approved it (a teammate's review clears a team
-   * request), it merged or closed, or the request was taken off. It stays in the queue until you clear it.
+   * request), it merged or closed, or the request was taken off. Or you commented since you were last asked,
+   * which is your part done until someone asks again. It stays in the queue until you clear it.
    */
-  left?: 'merged' | 'closed' | 'approved' | 'unrequested';
+  left?: 'merged' | 'closed' | 'commented' | 'approved' | 'unrequested';
 }
 
 /** A PR you approved or asked changes on, which goes to Done. */
@@ -120,7 +123,7 @@ query($q: String!, $n: Int!) {
 }`;
 
 const SEARCH = 'is:pr is:open archived:false review-requested:@me';
-// GitHub clears your request once you leave any review, even comments only. Those still need you.
+// GitHub clears your request once you leave any review, even comments only. Those stay until you clear them.
 // Merged and closed ones too, so a PR you approved lands in Done even if it merged before the next fetch.
 const REVIEWED = 'is:pr archived:false reviewed-by:@me -review-requested:@me -author:@me sort:updated-desc';
 
@@ -191,6 +194,7 @@ export function toPR(n: any, viewer: string): ReviewPR {
         }
       : null,
     myReview: n.viewerLatestReview?.state ?? null,
+    myReviewAt: n.viewerLatestReview?.submittedAt ?? null,
     state: n.state ?? 'OPEN',
   };
 }
@@ -366,11 +370,17 @@ export async function fetchQueue(imported: Imported[] = [], previous: ReviewPR[]
     if ('reviewed' in out) reviewed.push(out.reviewed);
     else prs.push(out.pr);
   });
+  for (const p of prs) if (commentedSince(p) && (!p.left || p.left === 'approved' || p.left === 'unrequested')) p.left = 'commented';
   return { viewer, fetchedAt: new Date().toISOString(), prs, reviewed };
 }
 
 /** Enough rows that a busy week stays visible, few enough for one GraphQL call. */
 const MAX_LEFT = 60;
+
+/** Your latest review is a comment left after you were last asked, so it waits on the author, not you, until someone asks again. */
+export function commentedSince(pr: ReviewPR): boolean {
+  return pr.state === 'OPEN' && pr.myReview === 'COMMENTED' && !!pr.myReviewAt && Date.parse(pr.myReviewAt) >= Date.parse(pr.requestedAt);
+}
 
 /** Why a PR that left your requests did, most final first. */
 export function leftReason(pr: ReviewPR): NonNullable<ReviewPR['left']> {
@@ -382,7 +392,8 @@ export function leftReason(pr: ReviewPR): NonNullable<ReviewPR['left']> {
 
 /**
  * A PR from the last fetch that the searches no longer find, read fresh. Your own approval or changes request
- * sends it to Done; a comment-only review with the request still on the timeline keeps it a plain request;
+ * sends it to Done; a comment-only review with the request still on the timeline keeps it as asked, for
+ * `commentedSince()` to mark;
  * anything else keeps the row where it was asked, marked with why it left.
  */
 export function stillLeft(prev: ReviewPR, n: any, viewer: string): { pr: ReviewPR } | { reviewed: ReviewedPR } {

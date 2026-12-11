@@ -27,6 +27,15 @@ test('a new fetch replaces the cached queue', () => {
   expect(q.prs.map((p) => p.number)).toEqual([2]);
 });
 
+test('a patch changes one cached queue row and leaves the rest', () => {
+  const pr = (n: number) => ({ url: `https://github.com/a/b/pull/${n}`, number: n }) as any;
+  db.saveQueue({ viewer: 'me', fetchedAt: '2026-09-29T02:00:00Z', prs: [pr(3), pr(4)] });
+  db.patchQueuedPR(pr(3).url, { myReview: 'COMMENTED', left: 'commented' });
+  db.patchQueuedPR('https://github.com/a/b/pull/99', { left: 'commented' });
+  const q = db.cachedQueue()!;
+  expect(q.prs.map((p) => [p.number, p.left ?? null])).toEqual([[3, 'commented'], [4, null]]);
+});
+
 test('Done keeps approved PRs and ones marked by hand, newest first', () => {
   const pr = (n: number) => ({ url: `https://github.com/a/b/pull/${n}`, number: n, state: 'OPEN' }) as any;
   db.saveReviewed([{ pr: pr(10), review: 'APPROVED', at: '2026-09-20T00:00:00Z' }]);

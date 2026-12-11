@@ -55,6 +55,20 @@ test('keeps a PR you were asked on and only commented', async () => {
   expect(commentedOnly({ ...n, timelineItems: { nodes: [] } }, 'n8agrin')).toBe(false);
 });
 
+test('a comment you left since you were last asked moves the PR out of waiting', async () => {
+  const { toPR, commentedSince } = await import('../src/github');
+  const raw = JSON.parse(await Bun.file(`${import.meta.dir}/fixture.json`).text());
+  const base = raw.data.search.nodes.find((n: any) => n?.number === 63901);
+  const asked = { createdAt: '2026-09-15T16:34:53Z', requestedReviewer: { __typename: 'User', login: 'n8agrin' } };
+  const n = { ...base, reviewRequests: { nodes: [] }, viewerLatestReview: { state: 'COMMENTED', submittedAt: '2026-09-16T09:00:00Z' }, timelineItems: { nodes: [asked] } };
+  expect(commentedSince(toPR(n, 'n8agrin'))).toBe(true);
+  // Asked again after the comment: it waits on you again.
+  const again = { ...n, timelineItems: { nodes: [asked, { ...asked, createdAt: '2026-09-17T10:00:00Z' }] } };
+  expect(commentedSince(toPR(again, 'n8agrin'))).toBe(false);
+  expect(commentedSince(toPR({ ...n, viewerLatestReview: { state: 'APPROVED', submittedAt: '2026-09-16T09:00:00Z' } }, 'n8agrin'))).toBe(false);
+  expect(commentedSince(toPR({ ...n, state: 'MERGED' }, 'n8agrin'))).toBe(false);
+});
+
 test('keeps a PR that left your requests, marked with why', async () => {
   const { toPR, stillLeft } = await import('../src/github');
   const raw = JSON.parse(await Bun.file(`${import.meta.dir}/fixture.json`).text());

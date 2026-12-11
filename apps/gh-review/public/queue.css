@@ -110,6 +110,7 @@ main { order: 1; flex: 1; min-width: 0; overflow-x: hidden; overflow-y: auto; sc
 .row.left .subject { font-weight: 400; color: var(--muted); }
 .row.merged { --c: var(--merged); }
 .row.approved { --c: var(--green); }
+.row.commented { --c: var(--calm); }
 .row.closed, .row.unrequested { --c: var(--faint); }
 .moved { flex-shrink: 0; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--bg); background: var(--c); border-radius: 2px; padding: 0 5px; }
 .section .ghost { padding: 1px 8px; }
