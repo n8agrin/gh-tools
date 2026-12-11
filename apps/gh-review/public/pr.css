@@ -147,7 +147,7 @@ button.hidden-note:hover { color: var(--text); }
 .mcall .mword { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; line-height: 1.2; }
 .mcall .mword i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 .mcall .msub { font-size: 14px; color: var(--muted); }
-/* Risk, reviewers, your call: three cells in one bordered strip. */
+/* Risk, review, your call: three cells in one bordered strip. */
 .verdict { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 4px; }
 .verdict .vcell { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; min-width: 0; }
 .verdict .vcell + .vcell { border-left: 1px solid var(--line); }
@@ -787,7 +787,7 @@ button.btn, #back, #theme, #font { border-radius: 6px; }
 .brief.a .alane > .shead:not(:has(.tools > *)) { display: none; }
 .brief.a .merge { gap: 26px; }
 
-/* The verdict: risk, reviewers and your call in one rounded strip, edged in the lane's color. */
+/* The verdict: risk, how closely to review and your call in one rounded strip, edged in the lane's color. */
 .verdict.a { grid-template-columns: repeat(var(--cells, 3), minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .verdict.a.t-yellow { border-color: var(--amber); } .verdict.a.t-red { border-color: var(--red); } .verdict.a.t-green { border-color: var(--green); }
 .verdict.a .vcell { gap: 2px; padding: 14px 18px; }

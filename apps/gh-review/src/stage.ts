@@ -108,7 +108,7 @@ function stillOnYou(pr: StagePR, relay: Relay): string {
   return '';
 }
 
-type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn' | 'autoMerge'> & { labels?: string[]; approvals?: number };
+type StagePR = Pick<MyPR, 'isDraft' | 'ci' | 'reviewDecision' | 'mergeable' | 'waitingOn' | 'autoMerge'> & { labels?: string[] };
 
 const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'pending' ? 'CI still running' : ci === 'failure' ? 'CI red' : 'no CI');
 

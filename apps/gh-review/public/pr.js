@@ -841,10 +841,10 @@ function laneSection(steps, r, a = false) {
   const where = (w) => (w ? whereLink(w, r.headSha) : '');
   if (a) return laneA(b, lane, where);
   const call = `<div class="mcall c-${LANE_TONE[lane]}"><span class="mword"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div>`;
-  // With a risk tier the call reads as three answers: how risky, how many reviewers, what you do.
+  // With a risk tier the call reads as three answers: how risky, how closely to review, what you do.
   const tier = TIER[b.tier];
   let body = !tier
-    ? call
+    ? call + touchRow(b.touches, 'kicker')
     : `<div class="verdict"><div class="vcell"><span class="kicker">Risk</span><span class="vword c-${tier[1]}"><i></i>${esc(tier[0])}</span>${tierSub(b) ? `<span class="msub">${tierSub(b)}</span>` : ''}</div><div class="vcell"><span class="kicker">Review</span><span class="vword">${esc(tier[2])}</span><span class="msub">${esc(tier[3])}</span></div><div class="vcell"><span class="kicker">Your call</span><span class="vword c-${LANE_TONE[lane]}"><i></i>${esc(LANE[lane])}</span><span class="msub">${esc(LANE_SUB[lane])}</span></div>${touchRow(b.touches, 'kicker')}</div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   if (lead) body += `<p class="mreason">${lead}</p>`;
