@@ -43,6 +43,10 @@ Work in this order.
    - tier: low when it cannot plausibly break anything a user or another engineer relies on (docs, comments, tests only, a rename with no behavior change, code behind a flag that is off everywhere); medium when it changes behavior somewhere in a way a careful full review can check; high when it touches auth, permissions, tenancy or data isolation, data migrations or deletes, payments, secrets, CI or deploy config, concurrency, or anything whose failure is hard to see or undo. When unsure between two, pick the higher. The tier and the lane are separate: a well-tested high-risk change can still be approve.
    - tier_why: one sentence of at most 25 words naming the specific thing in this diff that sets the tier.
 
+7. Door. Whether merging this can be fully taken back. Separate from the tier: a risky change behind a flag can be a two-way door, and a small one can be one-way.
+   - door: one_way when a revert or a flag flip would not put everything back as it was, because the change leaves something behind once it runs: a schema or data migration, deleting or rewriting stored data, writing a stored or wire format that older code can't read, a public API, SDK or URL contract others will build on, a message, email or webhook sent to people or other systems, or a security default that exposes data while it is live. two_way otherwise: code, UI, copy, config or behavior that a revert or a flag flip restores completely, including risky changes behind a flag. Judge from the diff, not the description. Most PRs are two_way; pick one_way only when you can name what stays behind.
+   - door_why: one sentence of at most 25 words. For one_way, name what stays behind after a revert, with path:line. For two_way, name how it is undone (revert, or the flag that turns it off).
+
 Areas this repo calls out as needing care: {{danger}}. Use them to decide what goes in Decisions and raises, not to pick a lane by topic.
 
 Use repo-relative paths exactly as they appear in the diff. Write plainly; no headings or markdown in the fields.

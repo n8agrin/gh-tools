@@ -810,6 +810,11 @@ const TIER = {
   medium: ['Medium', 'yellow', '1 full review', 'One reviewer reads it all'],
   high: ['High', 'red', '2 full reviews', 'Two reviewers read it all'],
 };
+// Whether merging can be fully taken back, from the brief: the label and what it means.
+const DOOR = {
+  one_way: ['One-way door', "A revert or flag flip won't put everything back"],
+  two_way: ['Two-way door', 'A revert or flag flip undoes it'],
+};
 // A section you open when you want it: claims, conversation and description.
 const foldSection = (id, title, sub, body, open) => `<details class="bsec bfold" id="c-${id}" data-sec="${id}"${open ? ' open' : ''}><summary class="shead"><h2>${esc(title)}</h2>${sub ? `<span class="sub">${sub}</span>` : ''}</summary><div class="sec-body">${body}</div></details>`;
 
@@ -852,7 +857,10 @@ function laneA(b, lane, where) {
   const tier = TIER[b.tier];
   const cell = (label, word, tone, sub, cls = '') => `<div class="vcell ${cls}"><span class="vk">${label}</span><span class="vword${tone ? ` c-${tone}` : ''}">${esc(word)}</span>${sub ? `<span class="msub">${sub}</span>` : ''}</div>`;
   const cells = [tier && cell('Risk', tier[0], tier[1], b.tier_why ? t(b.tier_why) : ''), tier && cell('Reviewers', tier[2], '', esc(tier[3])), cell('Your call', LANE[lane], LANE_TONE[lane], esc(LANE_SUB[lane]), 'call')].filter(Boolean);
-  let body = `<div class="verdict a t-${LANE_TONE[lane]}" style="--cells:${cells.length}">${cells.join('')}</div>`;
+  // The door runs the strip's full width under the three cells, so its reason has room.
+  const door = DOOR[b.door];
+  const band = door ? `<div class="vdoor d-${b.door}"><span class="door d-${b.door}" title="${esc(door[1])}">${esc(door[0])}</span><span class="msub">${b.door_why ? t(b.door_why) : esc(door[1])}</span></div>` : '';
+  let body = `<div class="verdict a t-${LANE_TONE[lane]}" style="--cells:${cells.length}">${cells.join('')}${band}</div>`;
   const lead = [b.kind && `<b>${t(b.kind[0].toUpperCase() + b.kind.slice(1))}.</b>`, b.intent && t(b.intent)].filter(Boolean).join(' ');
   const change = b.behavior_change && !/^none/i.test(b.behavior_change) ? `<p><b>Behavior change:</b> ${t(b.behavior_change)}</p>` : '';
   if (lead || change) body += `<div class="alead">${lead ? `<p>${lead}</p>` : ''}${change}</div>`;

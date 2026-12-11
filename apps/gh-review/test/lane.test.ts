@@ -57,3 +57,10 @@ test('the brief carries a risk tier, a red path is never low, and old briefs hav
   expect(decideLane({ ...ai, tier: 'low', tier_why: 'tests only' }, floor)).toMatchObject({ tier: 'medium', tier_why: 'Changes billing, which your config marks red.' });
   expect(decideLane({ ...ai, tier: 'high', tier_why: 'x' }, floor).tier).toBe('high');
 });
+
+test('the brief carries a door, a one-way door is never low, and old or unknown doors read as none', () => {
+  expect(readBrief({ ...ai, tier: 'high', door: 'two_way', door_why: 'Off behind a flag.' })).toMatchObject({ tier: 'high', door: 'two_way', door_why: 'Off behind a flag.' });
+  expect(readBrief({ ...ai, tier: 'low', tier_why: 'small', door: 'one_way', door_why: 'Drops a column.' })).toMatchObject({ tier: 'medium', tier_why: 'A one-way door, so never low: Drops a column.' });
+  expect(readBrief({ ...ai, door: 'trapdoor' }).door).toBeUndefined();
+  expect(readBrief(ai).door).toBeUndefined();
+});
