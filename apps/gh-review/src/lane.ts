@@ -46,6 +46,9 @@ export interface Fix {
 /** How much review the PR needs, on relay's scale: low is one light pass, medium one full review, high two. */
 export type Tier = 'low' | 'medium' | 'high';
 export const TIERS: Tier[] = ['low', 'medium', 'high'];
+/** Whether merging can be fully taken back: one_way leaves something a revert or flag flip can't undo. */
+export type Door = 'one_way' | 'two_way';
+const DOORS: Door[] = ['one_way', 'two_way'];
 
 export interface Brief {
   lane: Lane;
@@ -53,6 +56,10 @@ export interface Brief {
   tier?: Tier;
   /** The one thing in the diff that sets the tier. */
   tier_why?: string;
+  /** Missing on runs from before the brief judged one. */
+  door?: Door;
+  /** For one_way what stays behind after a revert; for two_way how it is undone. */
+  door_why?: string;
   /** What changes for a user or caller, in one line. */
   intent: string;
   kind: string;
@@ -86,10 +93,15 @@ const strs = (x: unknown) => arr(x).map(str).filter(Boolean);
 export function readBrief(ai: any): Brief {
   const lane: Lane = RANK[ai?.lane as Lane] === undefined ? 'answer' : ai.lane;
   const reason = (r: any): Reason => ({ why: str(r?.why), quote: str(r?.quote), where: str(r?.where) });
-  const tier: Tier | undefined = TIERS.includes(ai?.tier) ? ai.tier : ai?.tier === undefined ? undefined : 'medium';
+  const door: Door | undefined = DOORS.includes(ai?.door) ? ai.door : undefined;
+  // A one-way door is never low risk: a mistake there can't be reverted away.
+  const tier0: Tier | undefined = TIERS.includes(ai?.tier) ? ai.tier : ai?.tier === undefined ? undefined : 'medium';
+  const lifted = tier0 === 'low' && door === 'one_way';
+  const tier = lifted ? 'medium' : tier0;
   return {
     lane,
-    ...(tier ? { tier, tier_why: str(ai?.tier_why) } : {}),
+    ...(tier ? { tier, tier_why: lifted ? `A one-way door, so never low: ${str(ai?.door_why)}` : str(ai?.tier_why) } : {}),
+    ...(door ? { door, door_why: str(ai?.door_why) } : {}),
     intent: str(ai?.intent),
     kind: str(ai?.kind),
     behavior_change: str(ai?.behavior_change),

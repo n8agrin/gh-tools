@@ -798,6 +798,15 @@ button.btn, #back, #theme, #font { border-radius: 6px; }
 .verdict.a .vword.c-red { color: var(--red); } .verdict.a .vword.c-yellow { color: var(--amber); } .verdict.a .vword.c-green { color: var(--green); }
 .verdict.a .msub { color: var(--text); opacity: .8; }
 @media (max-width: 700px) { .verdict.a { grid-template-columns: minmax(0, 1fr); } }
+/* The door: whether merging can be taken back. One-way is the one that asks for care; two-way stays quiet. */
+.door { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: .02em; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.door::before { content: ''; width: 10px; height: 12px; border: 1.5px solid currentColor; border-radius: 2px 2px 0 0; box-sizing: border-box; }
+.door.d-one_way { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.door.d-one_way::before { border-right-width: 4px; }
+.door.d-two_way { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
+.vdoor { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line); }
+.vdoor .door { flex: none; }
+.vdoor.d-one_way { background: color-mix(in srgb, var(--red) 6%, transparent); }
 .alead { display: flex; flex-direction: column; gap: 10px; font-size: 17px; line-height: 1.6; max-width: 72ch; }
 .alead p { margin: 0; text-wrap: pretty; }
 .alead b { color: var(--fg); }
