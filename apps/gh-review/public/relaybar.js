@@ -1,5 +1,5 @@
 // The PR page's relay bar: where relay's pipeline is on this PR, polled while the page is open.
-// Hidden when relay has never run on the PR from gh-review.
+// Hidden when relay has never run on the PR from gh-review and relay watch has no run going on it.
 import { relayBar, relayRunOf } from './relay.js';
 
 const [, , owner, repo, number] = location.pathname.split('/');
@@ -12,9 +12,11 @@ async function poll() {
   clearTimeout(timer);
   // A slower, older answer mustn't draw over a newer one.
   const n = ++latest;
-  const runs = await fetch('/api/runs').then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const [runs, watch] = await Promise.all([fetch('/api/runs').then((r) => (r.ok ? r.json() : [])).catch(() => []), fetch('/api/relay/watch').then((r) => (r.ok ? r.json() : null)).catch(() => null)]);
   if (n !== latest) return;
-  const run = relayRunOf(runs, url);
+  // A run relay watch has going on this PR comes first: it's the one moving the PR now.
+  const w = watch?.runs?.[url];
+  const run = w ? { label: 'relay watch', status: 'running', startedAt: w.started, progress: w.progress } : relayRunOf(runs, url);
   bar.hidden = !run;
   if (run) bar.innerHTML = relayBar(run);
   timer = setTimeout(poll, run?.status === 'running' ? 3000 : 15000);

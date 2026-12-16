@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
-import { askRelay, relayAsks, relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
+import { askRelay, relayAsks, watchStatus, relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
@@ -240,6 +240,11 @@ const server = Bun.serve({
       // A relay run also gets the PR's head as last fetched, so a stage done at an older commit shows as out of date.
       if (pathname === '/api/runs')
         return json(await Promise.all(listRuns().map(async (r) => (r.action === 'relay' ? { ...r, progress: await relayProgress(r), prHead: cachedPR(r.prUrl)?.headSha } : r))));
+      if (pathname === '/api/relay/watch') {
+        // The runs relay watch has going, from its own page, so the board can show them. Read only.
+        const { relay } = await loadConfig();
+        return json(relay?.watch ? await watchStatus(relay.watch) : { paused: false, looked: '', runs: {}, error: 'relay.watch is off' });
+      }
       if (pathname === '/api/runs/log') {
         // Looked up by PR and action, never by path, so only a run's own log can be read.
         const q = new URL(req.url).searchParams;

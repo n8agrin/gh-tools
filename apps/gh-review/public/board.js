@@ -62,6 +62,9 @@ const state = {
   relay: false,
   relayWatch: false,
   relayAsks: {},
+  // What relay watch has going, from its page (/api/relay/watch): runs by PR url.
+  watch: { runs: {}, paused: false },
+  watchAt: 0,
   fetchedAt: null,
   error: null,
   loading: true,
@@ -107,6 +110,12 @@ const blockers = (bs) =>
     ? `<span class="blk${bs.length > 1 ? ` n${Math.min(bs.length, 3)}` : ''}" aria-label="${esc(bs.map((b) => BLOCKER[b]?.[0] ?? b).join(', '))}">${badge(bs[0])}<span class="pop">${bs.map((b) => `<span title="${esc(BLOCKER[b]?.[1] ?? b)}">${badge(b)}</span>`).join('')}</span></span>`
     : '';
 const blockerLabels = (p) => (stageOf(p).blockers ?? []).map((b) => BLOCKER[b]?.[0] ?? b);
+/** The run relay watch has going on this PR, shaped like a run here so relayStep reads it, if any. */
+function watchRun(p) {
+  const w = state.relayWatch && state.watch.runs[p.url];
+  return w ? { label: 'relay watch', status: 'running', startedAt: w.started, progress: w.progress, prHead: p.headSha } : null;
+}
+
 /** The newest relay run started from here on this PR, if any. */
 const relayRun = (p) => relayRunOf(state.runs, p.url);
 /** relay has run once its labels are on the PR, or a run started here finished before GitHub caught up. */
@@ -232,6 +241,8 @@ function note(p) {
   if (live) return { busy: true, text: `review ${live.done}/${live.total}${live.left > 5 ? ` · ~${mins(live.left)} left` : ''}` };
   if (state.reviewing.has(p.url)) return { busy: true, text: 'review starting' };
   if (run) return { busy: true, text: run.action === 'relay' && relayStep(run) ? `${run.label} · ${relayStep(run)}` : `${run.label.replace(/\?$/, '').toLowerCase()} running` };
+  const wr = watchRun(p);
+  if (wr) return { busy: true, text: `relay watch · ${relayStep(wr) || 'running'}` };
   const s = stageOf(p);
   const bits = [];
   // Blocked cards name their reasons in a badge at the top right, so the note says nothing about them.
@@ -261,12 +272,16 @@ function card(p, stack) {
   const primary = PRIMARY[s.next] ?? PRIMARY.nudge;
   const rr = relayRun(p);
   const ask = state.relayWatch && state.relayAsks[p.url];
+  const wr = watchRun(p);
+  const paused = state.watch.paused ? ' relay watch is paused, so it waits for a resume.' : '';
   const relay = !state.relay
     ? ''
+    : wr
+      ? `<button data-do="relay" class="relay" disabled title="${esc(`relay watch has been running since ${new Date(wr.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`)}"><span><i class="spin"></i>relay watch · ${esc(relayStep(wr) || 'running')}</span></button>`
     : ask
       ? ask.pending
-        ? `<button data-do="relay" class="relay" disabled title="${esc(`Posted at ${new Date(ask.pending.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. relay watch starts it at its next look.`)}"><span>Asked: ${esc(ask.pending.body)}</span></button>`
-        : `<button data-do="relay" class="relay" title="${esc(`Posts "${ask.next}" on the PR for relay watch: ${ask.next === 'relay continue' ? 'it goes on from where it stopped' : 'its whole pipeline, from the review loop'}`)}">${ask.next === 'relay continue' ? 'Ask relay to go on' : 'Ask relay to run'}<kbd>⇧L</kbd></button>`
+        ? `<button data-do="relay" class="relay" disabled title="${esc(`Posted at ${new Date(ask.pending.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. relay watch starts it at its next look.${paused}`)}"><span>Asked: ${esc(ask.pending.body)}</span></button>`
+        : `<button data-do="relay" class="relay" title="${esc(`Posts "${ask.next}" on the PR for relay watch: ${ask.next === 'relay continue' ? 'it goes on from where it stopped' : 'its whole pipeline, from the review loop'}.${paused}`)}">${ask.next === 'relay continue' ? 'Ask relay to go on' : 'Ask relay to run'}<kbd>⇧L</kbd></button>`
     : rr?.status === 'running'
       ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} · ${esc(relayStep(rr) || 'running')}</span></button>`
       : `<button data-do="relay" class="relay" title="${esc(relayEnd(rr).text || "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
@@ -476,6 +491,14 @@ async function pollRuns() {
   state.runs = await fetch('/api/runs').then((r) => r.json()).catch(() => state.runs);
   // relay labels the PR as it goes, so a relay run that just ended means the stages need asking again.
   if (state.runs.some((r) => r.action === 'relay' && r.status !== 'running' && wasRunning.has(`${r.prUrl} relay`))) return load();
+  // relay watch's runs, every 10 seconds: one that just ended has labelled the PR, so ask for the stages again.
+  if (state.relayWatch && Date.now() - state.watchAt > 10_000) {
+    state.watchAt = Date.now();
+    const before = Object.keys(state.watch.runs);
+    state.watch = await fetch('/api/relay/watch').then((r) => (r.ok ? r.json() : state.watch)).catch(() => state.watch);
+    if (before.some((u) => !state.watch.runs[u])) return load();
+    if (before.length || Object.keys(state.watch.runs).length) render();
+  }
   const live = await fetch('/api/live').then((r) => (r.ok ? r.json() : {})).catch(() => state.live);
   // A review that just finished may have moved its PR to another column, so ask for the stages again.
   const finished = Object.keys(state.live).some((u) => !live[u]);

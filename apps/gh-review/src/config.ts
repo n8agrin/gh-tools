@@ -79,8 +79,9 @@ export interface Relay {
   /** Set to false to keep Check and Taste as the bug hunt on other people's PRs instead of relay's read-only reviewer. */
   review?: boolean;
   /** relay watch (relay's daemon, here or on another box) runs relay on your PRs. The Relay button then asks it with a
-   * `relay continue` or `relay rerun` comment on the PR instead of running relay here, and `auto` is off, so the two never race. */
-  watch?: boolean;
+   * `relay continue` or `relay rerun` comment on the PR instead of running relay here, and `auto` is off, so the two never race.
+   * The board shows the runs it has going from its page: true reads http://127.0.0.1:4795; a URL, like an ssh tunnel's, reads that. */
+  watch?: boolean | string;
 }
 
 export interface Config {
