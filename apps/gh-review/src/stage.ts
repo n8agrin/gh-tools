@@ -51,6 +51,8 @@ export interface Relay {
   needsHuman: boolean;
   e2eFailed: boolean;
   approved: boolean;
+  /** relay:handoff: every step passed and relay is done with the PR until its author asks again, so it's ready for a person to review. */
+  handoff: boolean;
   /** Any stage of relay's pipeline has labelled the PR. relay:generated alone doesn't count: generate opens the PR, it isn't a run. */
   ran: boolean;
 }
@@ -72,6 +74,7 @@ export function relayOf(labels: string[]): Relay {
     e2eFailed: has('e2e-fail'),
     // relay:merge-ready is the label's old name.
     approved: has('approved') || has('merge-ready'),
+    handoff: has('handoff'),
     ran: labels.some((l) => l.startsWith('relay:') && l !== 'relay:generated'),
   };
 }
@@ -81,7 +84,7 @@ export const STAGES: { key: StageKey; label: string; rule: string }[] = [
   { key: 'hunt', label: 'Hunt', rule: 'no bug pass on the current head' },
   { key: 'waiting', label: 'Waiting', rule: 'still on you: nobody asked or assigned, a draft, ready to test, or relay not passed' },
   { key: 'blocked', label: 'Blocked', rule: 'red CI, a conflict, changes requested, or relay stuck or security open' },
-  { key: 'out', label: 'Out for review', rule: 'ready, someone asked or assigned, relay passed, CI not red: on others now' },
+  { key: 'out', label: 'Out for review', rule: 'ready, someone asked or assigned, relay passed or handed off, CI not red: on others now' },
   { key: 'ship', label: 'Ship', rule: 'approved (twice for relay high risk) or relay approved, nothing in the way' },
 ];
 
@@ -104,7 +107,7 @@ function stillOnYou(pr: StagePR, relay: Relay): string {
   if (relay.reviewing) return "relay's review loop is running on it";
   if (relay.needsHuman) return 'it is ready for you to test';
   if (relay.e2eFailed) return 'relay e2e failed';
-  if (!relay.clean) return relay.ran ? 'relay has not passed yet' : 'relay has not run on it';
+  if (!relay.clean && !relay.handoff) return relay.ran ? 'relay has not passed yet' : 'relay has not run on it';
   return '';
 }
 
@@ -115,9 +118,9 @@ const ciWord = (ci: StagePR['ci']) => (ci === 'success' ? 'CI green' : ci === 'p
 /** The stage, from the PR as GitHub shows it and the bug passes kept here. Pure, so the rules are easy to test. */
 export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
   const relay = relayOf(pr.labels ?? []);
-  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && ev.passBefore, relayRan: relay.ran, blockers: [] as Blocker[], ...(relay.risk ? { risk: relay.risk } : {}) };
-  // relay's clean review counts as a bug pass, like the reviewed label.
-  const passed = ev.labelled || ev.passOnHead || relay.clean;
+  const base = { findings: ev.passOnHead ? ev.findings : 0, stalePass: !ev.passOnHead && !ev.labelled && !relay.clean && !relay.handoff && ev.passBefore, relayRan: relay.ran, blockers: [] as Blocker[], ...(relay.risk ? { risk: relay.risk } : {}) };
+  // relay's clean review counts as a bug pass, like the reviewed label, and so does its hand-off.
+  const passed = ev.labelled || ev.passOnHead || relay.clean || relay.handoff;
   const blockers = BLOCKERS.filter((b) => b.holds(pr, relay));
   if (blockers.length) {
     const [first, ...rest] = blockers.map((b) => b.why);
@@ -132,7 +135,7 @@ export function stageOf(pr: StagePR, ev: HuntEvidence): Stage {
     return ship(`Approved, ${ciWord(pr.ci)}${passed ? ', bug pass done' : ''}.`);
   }
   // Out for review: ready, someone else asked or assigned, and relay passed with nothing left for you to test.
-  if (pr.waitingOn.length && !stillOnYou(pr, relay)) return { ...base, key: 'out', next: 'await', why: `relay passed. Waiting on ${pr.waitingOn.join(', ')}.` };
+  if (pr.waitingOn.length && !stillOnYou(pr, relay)) return { ...base, key: 'out', next: 'await', why: `${relay.handoff ? 'relay handed it off' : 'relay passed'}. Waiting on ${pr.waitingOn.join(', ')}.` };
   if (relay.reviewing) return { ...base, key: 'hunt', next: 'hunt', why: "relay's review loop is running on it." };
   if (!passed) return { ...base, key: 'hunt', next: 'hunt', why: ev.passBefore ? 'The last bug pass was on an older head.' : 'No bug pass yet.' };
   // Findings don't hold a PR back here: they're on the PR for Claude's auto fix, so the count just rides on the card.
