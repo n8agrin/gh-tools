@@ -1,11 +1,13 @@
 // The board's Relay button: relay's whole pipeline (`relay run` from n8agrin/relay) on one PR, in the
 // background. relay works in its own clone of the repo, never in your checkouts, and posts what it finds
 // on the PR itself, so it only starts on a click, or by itself with `relay.auto` in your config.
-// It runs like a config action, so the board shows it the same way.
+// It runs like a config action, so the board shows it the same way. With `relay.watch`, relay's own
+// daemon runs relay instead, and the button asks it with a comment on the PR (askRelay).
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { listRuns, startAction, type Run } from './actions';
 import { expand, loadConfig } from './config';
-import type { MyPR, ReviewPR } from './github';
+import { getMeta, setMeta } from './db';
+import { postComment, type MyPR, type ReviewPR } from './github';
 import { relayOf } from './stage';
 
 export const RELAY_RUN = ['relay', 'run', '--repo', '{repo}', '{number}'];
@@ -37,6 +39,62 @@ export async function startRelay(pr: ReviewPR, auto = false, stage = ''): Promis
     if (carried) writeFileSync(progressFile(log), carried);
     return { RELAY_PROGRESS: progressFile(log), RELAY_ONLY: stage };
   });
+}
+
+/**
+ * What the Relay button says to relay watch, which hears the PR author's comments (n8agrin/relay docs/watch.md).
+ * One stage is `relay rerun <stage>`. The whole pipeline goes on from where relay stopped (`relay continue`),
+ * or starts over from the loop (`relay rerun`) once relay handed the PR off, or before it ever ran.
+ */
+export function relayAsk(labels: string[], stage = ''): string {
+  if (stage) return `relay rerun ${stage}`;
+  const r = relayOf(labels);
+  return r.handoff || !r.ran ? 'relay rerun' : 'relay continue';
+}
+
+/** An ask posted from here, kept so the button doesn't post the same one twice before relay watch's next look. */
+export interface RelayAskSent {
+  body: string;
+  at: string;
+  head: string;
+  url: string;
+}
+
+/** How long a posted ask holds the button: a few of relay watch's looks (every 5 minutes by default). */
+export const ASK_HOLD_MS = 15 * 60_000;
+
+/** The ask still waiting on relay watch, if any: posted at this head within ASK_HOLD_MS. Pure, so it's easy to test. */
+export function askPending(sent: RelayAskSent | undefined, head: string, now = Date.now()): RelayAskSent | undefined {
+  return sent && sent.head === head && now - Date.parse(sent.at) < ASK_HOLD_MS ? sent : undefined;
+}
+
+const sentAsks = (): Record<string, RelayAskSent> => {
+  try {
+    return JSON.parse(getMeta('relayAsks') ?? '{}');
+  } catch {
+    return {};
+  }
+};
+
+/** For the board, with relay watch on: per PR, the ask its button would post and any ask still pending. */
+export function relayAsks(prs: Pick<MyPR, 'url' | 'labels' | 'headSha'>[]): Record<string, { next: string; pending?: RelayAskSent }> {
+  const sent = sentAsks();
+  return Object.fromEntries(prs.map((p) => [p.url, { next: relayAsk(p.labels), ...(askPending(sent[p.url], p.headSha) ? { pending: sent[p.url] } : {}) }]));
+}
+
+/** Posts the ask on the PR, for relay watch to act on at its next look. Only a click calls this. */
+export async function askRelay(pr: Pick<ReviewPR, 'url' | 'labels' | 'headSha'>, stage = ''): Promise<RelayAskSent> {
+  if (stage && !STAGES.includes(stage)) throw new Error(`${stage} isn't a relay stage.`);
+  const sent = sentAsks();
+  const pending = askPending(sent[pr.url], pr.headSha);
+  if (pending) throw new Error(`Already asked relay with "${pending.body}" at ${new Date(pending.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. relay watch starts it at its next look.`);
+  const body = relayAsk(pr.labels, stage);
+  const { url } = await postComment(pr.url, body);
+  const ask = { body, at: new Date().toISOString(), head: pr.headSha, url };
+  // Only PRs with a recent ask are kept, so the list doesn't grow forever.
+  const kept = Object.fromEntries(Object.entries(sent).filter(([, a]) => Date.now() - Date.parse(a.at) < ASK_HOLD_MS));
+  setMeta('relayAsks', JSON.stringify({ ...kept, [pr.url]: ask }));
+  return ask;
 }
 
 const onlyProbe = new Map<string, Promise<boolean>>();

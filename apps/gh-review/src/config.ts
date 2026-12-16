@@ -78,6 +78,9 @@ export interface Relay {
   auto?: RelayAuto;
   /** Set to false to keep Check and Taste as the bug hunt on other people's PRs instead of relay's read-only reviewer. */
   review?: boolean;
+  /** relay watch (relay's daemon, here or on another box) runs relay on your PRs. The Relay button then asks it with a
+   * `relay continue` or `relay rerun` comment on the PR instead of running relay here, and `auto` is off, so the two never race. */
+  watch?: boolean;
 }
 
 export interface Config {
@@ -153,7 +156,7 @@ export async function loadConfig(): Promise<Config> {
 /** What the pages need from your config. */
 export async function pageConfig() {
   const c = await loadConfig();
-  return { reviewedLabel: c.reviewedLabel ?? null, boardReview: c.boardReview ?? [], relay: !!c.relay, defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
+  return { reviewedLabel: c.reviewedLabel ?? null, boardReview: c.boardReview ?? [], relay: !!c.relay, relayWatch: !!c.relay?.watch, defaultRepo: c.defaultRepo ?? Object.keys(c.checkouts ?? {}).find((r) => r !== 'owner/repo') ?? null };
 }
 
 /** Used when your config doesn't list danger areas. */

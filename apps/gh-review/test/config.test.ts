@@ -31,9 +31,11 @@ test('prompt paths are relative to the app unless absolute or under ~', () => {
 
 test('the pages get the bug-pass label, the board review and the default repo from your config', async () => {
   writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b', 'c/d': '~/d' }, checks: [] }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: null, boardReview: [], relay: false, defaultRepo: 'a/b' });
+  expect(await pageConfig()).toEqual({ reviewedLabel: null, boardReview: [], relay: false, relayWatch: false, defaultRepo: 'a/b' });
   writeFileSync(file, JSON.stringify({ checkouts: { 'a/b': '~/b' }, checks: [], reviewedLabel: 'bug-pass', boardReview: ['bughunt'], relay: {}, defaultRepo: 'c/d' }));
-  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', boardReview: ['bughunt'], relay: true, defaultRepo: 'c/d' });
+  expect(await pageConfig()).toEqual({ reviewedLabel: 'bug-pass', boardReview: ['bughunt'], relay: true, relayWatch: false, defaultRepo: 'c/d' });
+  writeFileSync(file, JSON.stringify({ checkouts: {}, checks: [], relay: { watch: true } }));
+  expect(await pageConfig()).toMatchObject({ relay: true, relayWatch: true });
 });
 
 test("relay runs only once your config turns it on, with the PR filled into its command", async () => {

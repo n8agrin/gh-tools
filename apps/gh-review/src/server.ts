@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { listRuns, loadActions, resumeRuns, runLog, startAction } from './actions';
-import { relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
+import { askRelay, relayAsks, relayAutoLimits, relayPick, relayProgress, relayRuns, startRelay } from './relay';
 import { ask, chatState, reset, stop } from './chat';
 import { addImported, cachedMentions, saveMentions, getMeta, setMeta, cachePR, cachedMine, cachedPR, cachedQueue, getMineAside, getMineDone, getOverrides, getSkipped, listDone, listImported, markDone, recordOutcome, calibration, agrees, rateFinding, findingRatings, findingStats, reviewSummaries, saveMine, saveQueue, setMineAside, setMineDone, typicalStepSeconds, liveReviews, markInterrupted, HOME, reviewHeads, saveReviewed, setOverride, setSkipped, unmarkDone, viewer } from './db';
 import { findingsReview, loadFindings, saveFindings } from './findings';
@@ -183,7 +183,10 @@ const server = Bun.serve({
       }
       if (pathname === '/api/mine') {
         // Your own PRs, on their own page with their own cache and set-aside list. The board reads the same answer, plus a stage per PR.
-        const extra = async (prs: MyPR[]) => ({ merged, mergedError, aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...(await pageConfig()) });
+        const extra = async (prs: MyPR[]) => {
+          const page = await pageConfig();
+          return { merged, mergedError, aside: getMineAside(), done: getMineDone(), actions: await loadActions(), reviews: reviewSummaries(), live: liveReviews(), stages: await stagesFor(prs), ...page, ...(page.relayWatch ? { relayAsks: relayAsks(prs) } : {}) };
+        };
         if (new URL(req.url).searchParams.has('cached')) {
           const cached = cachedMine() ?? { prs: [], viewer: '', fetchedAt: null };
           return json({ ...cached, ...(mineError ? { error: mineError } : {}), ...(await extra(cached.prs)) });
@@ -447,8 +450,14 @@ const server = Bun.serve({
           // relay's whole pipeline, or one stage of it, only from a click. It pushes and comments on the PR.
           const pr = cachedPR(body.url);
           if (!pr) return json({ error: 'unknown PR' }, 400);
+          const stage = typeof body.stage === 'string' ? body.stage : '';
           try {
-            return json(await startRelay(pr, false, typeof body.stage === 'string' ? body.stage : ''));
+            // With relay watch running relay, a run here would race it: ask it with a comment instead. It hears only the author.
+            if ((await loadConfig()).relay?.watch) {
+              if (pr.author !== (await me())) return json({ error: "relay watch only hears the PR's author." }, 400);
+              return json({ asked: await askRelay(pr, stage) });
+            }
+            return json(await startRelay(pr, false, stage));
           } catch (e) {
             return json({ error: (e as Error).message }, 400);
           }
@@ -516,7 +525,8 @@ async function autoReview() {
 /** One look for your own PRs relay hasn't run on, when your config has `relay.auto`. It keeps up to `atOnce` relay runs going. */
 async function autoRelay() {
   const { relay } = await loadConfig();
-  if (!relay?.auto) return setMeta('relayAutoSince', null);
+  // relay watch starts its own runs; starting more here would race it.
+  if (!relay?.auto || relay.watch) return setMeta('relayAutoSince', null);
   // Turning auto on doesn't run relay on every PR you already have open, only on the ones you open from now.
   const since = getMeta('relayAutoSince') ?? (setMeta('relayAutoSince', new Date().toISOString()), getMeta('relayAutoSince')!);
   const q = await freshMine();
