@@ -14,7 +14,7 @@ const STAGES = [
   ['hunt', 'Hunt', 'no bug pass on the current head'],
   ['waiting', 'Waiting', 'still on you: nobody asked or assigned, a draft, ready to test, or relay not passed'],
   ['blocked', 'Blocked', 'red CI, a conflict, changes requested, or relay stuck or security open'],
-  ['out', 'Out for review', 'ready, someone asked or assigned, relay passed, CI not red: on others now'],
+  ['out', 'Out for review', 'ready, someone asked or assigned, relay passed or handed off, CI not red: on others now'],
   ['ship', 'Ship', 'approved, CI green, nothing in the way'],
 ];
 const NEEDS_YOU = ['blocked', 'ship'];

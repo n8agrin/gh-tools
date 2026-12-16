@@ -68,6 +68,12 @@ test('out for review: ready, someone asked or assigned, relay passed with nothin
   expect(stageOf({ ...pr({ waitingOn: ['@sam'] }), labels: ['relay:review-stuck'] }, clean).key).toBe('blocked');
   expect(stageOf(pr(), clean)).toMatchObject({ key: 'waiting', next: 'nudge', why: 'Bug pass done, nobody asked to review it yet.' });
   expect(stageOf(pr({ waitingOn: ['@sam'] }), ev()).key).toBe('hunt');
+  // relay watch's hand-off is relay passed, even with no clean review label and no pass kept here.
+  const handedOff = { ...pr({ waitingOn: ['@sam'] }), labels: ['relay:handoff'] };
+  expect(stageOf(handedOff, ev())).toMatchObject({ key: 'out', why: 'relay handed it off. Waiting on @sam.', stalePass: false });
+  expect(stageOf({ ...pr({ isDraft: true }), labels: ['relay:handoff'] }, ev())).toMatchObject({ key: 'waiting', why: 'Draft, CI green.' });
+  // A run started again takes it back while it goes.
+  expect(stageOf({ ...handedOff, labels: ['relay:handoff', 'relay:reviewing'] }, ev()).key).toBe('hunt');
 });
 
 test('lanes run Hunt, Waiting, Blocked, then Out for review and Ship at the end', () => {
