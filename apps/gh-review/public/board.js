@@ -60,6 +60,8 @@ const state = {
   reviewedLabel: null,
   boardReview: [],
   relay: false,
+  relayWatch: false,
+  relayAsks: {},
   fetchedAt: null,
   error: null,
   loading: true,
@@ -258,8 +260,13 @@ function card(p, stack) {
   const selected = p.url === state.selected;
   const primary = PRIMARY[s.next] ?? PRIMARY.nudge;
   const rr = relayRun(p);
+  const ask = state.relayWatch && state.relayAsks[p.url];
   const relay = !state.relay
     ? ''
+    : ask
+      ? ask.pending
+        ? `<button data-do="relay" class="relay" disabled title="${esc(`Posted at ${new Date(ask.pending.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. relay watch starts it at its next look.`)}"><span>Asked: ${esc(ask.pending.body)}</span></button>`
+        : `<button data-do="relay" class="relay" title="${esc(`Posts "${ask.next}" on the PR for relay watch: ${ask.next === 'relay continue' ? 'it goes on from where it stopped' : 'its whole pipeline, from the review loop'}`)}">${ask.next === 'relay continue' ? 'Ask relay to go on' : 'Ask relay to run'}<kbd>⇧L</kbd></button>`
     : rr?.status === 'running'
       ? `<button data-do="relay" class="relay" disabled><span><i class="spin"></i>${esc(rr.label)} · ${esc(relayStep(rr) || 'running')}</span></button>`
       : `<button data-do="relay" class="relay" title="${esc(relayEnd(rr).text || "relay's whole pipeline: review loop, security, e2e, describe, status")}">${relayRan(p) ? 'Run relay again' : 'Relay ready'}<kbd>⇧L</kbd></button>`;
@@ -366,7 +373,7 @@ const KEYS = [
   [['↵'], 'Open the PR page (a click selects, a second click opens)'],
   [['o'], 'Open the PR on GitHub, which is where merging happens'],
   [['⇧R'], 'Run review on the PR'],
-  [['⇧L'], "Run relay's whole pipeline on the PR, with relay in your config"],
+  [['⇧L'], "Run relay's whole pipeline on the PR, or with relay.watch ask relay watch to with a comment"],
   [['x'], 'Set the PR aside until it changes'],
   [['u'], 'Undo the last set aside'],
   [['/'], 'Filter by title, repo, #number, stage, label or reviewer (auto-merge finds those set to merge)'],
@@ -421,7 +428,7 @@ function render() {
 
 const say = (msg) => ((state.status = msg), render());
 
-const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, merged: res.merged ?? state.merged, mergedError: res.mergedError ?? null, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], relay: !!res.relay, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
+const apply = (res) => Object.assign(state, { prs: res.prs, stages: res.stages ?? {}, merged: res.merged ?? state.merged, mergedError: res.mergedError ?? null, aside: res.aside ?? {}, actions: res.actions ?? [], reviewedLabel: res.reviewedLabel ?? null, boardReview: res.boardReview ?? [], relay: !!res.relay, relayWatch: !!res.relayWatch, relayAsks: res.relayAsks ?? {}, live: res.live ?? state.live, fetchedAt: res.fetchedAt, error: res.error ?? null });
 
 async function load() {
   state.loading = true;
@@ -557,7 +564,14 @@ async function runAction(a, p = current()) {
 }
 
 async function relay(p = current()) {
-  if (!p || !state.relay || relayRun(p)?.status === 'running') return;
+  if (!p || !state.relay) return;
+  if (state.relayWatch) {
+    if (state.relayAsks[p.url]?.pending) return;
+    const res = await post('/api/relay', { url: p.url });
+    if (res.asked) state.relayAsks[p.url] = { ...state.relayAsks[p.url], pending: res.asked };
+    return say(res.error ?? `Posted "${res.asked.body}" on #${p.number} · relay watch starts it at its next look`);
+  }
+  if (relayRun(p)?.status === 'running') return;
   const again = relayRan(p);
   const res = await post('/api/relay', { url: p.url });
   say(res.error ?? `relay ${again ? 'started again' : 'started'} on #${p.number} · it pushes fixes and comments on the PR as it goes`);

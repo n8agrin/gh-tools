@@ -707,6 +707,16 @@ export async function fetchLabelsAndComment(url: string, needles: string[]): Pro
   return { labels, comment: hit };
 }
 
+/** Posts one comment on a PR's conversation. Only the board's Relay button calls this, with relay watch on, after a click. */
+export async function postComment(url: string, body: string): Promise<{ url: string }> {
+  const { repo, number } = ISSUE_OF(url);
+  if (!body.trim()) throw new Error('no comment');
+  const proc = Bun.spawn(['gh', 'api', '-X', 'POST', `repos/${repo}/issues/${number}/comments`, '--input', '-'], { stdin: new Blob([JSON.stringify({ body })]), stdout: 'pipe', stderr: 'pipe' });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(err.trim() || out.trim() || `gh exited ${code}`);
+  return { url: JSON.parse(out).html_url };
+}
+
 /** Adds or removes one label on a PR or issue. Only a click on Today (Test on Depot) calls this. */
 export async function setLabel(url: string, label: string, on: boolean): Promise<void> {
   const { repo, number } = ISSUE_OF(url);

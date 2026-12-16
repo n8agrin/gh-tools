@@ -198,3 +198,21 @@ test("a run's log is the end of its output and its stderr", async () => {
   expect(await runLog(run)).toBe('one\ntwo\n\n--- stderr ---\nrelay run: loop: boom');
   expect(await runLog(run, 4)).toBe('…\ntwo\n\n--- stderr ---\n…\noom');
 });
+
+test('with relay watch, the button asks: go on from where relay stopped, or start over once handed off or never run', async () => {
+  const { relayAsk, askPending, ASK_HOLD_MS } = await import('../src/relay');
+  expect(relayAsk([])).toBe('relay rerun');
+  expect(relayAsk(['relay:generated'])).toBe('relay rerun');
+  expect(relayAsk(['relay:review-stuck'])).toBe('relay continue');
+  expect(relayAsk(['relay:e2e-fail', 'relay:review-clean'])).toBe('relay continue');
+  expect(relayAsk(['relay:handoff', 'relay:review-clean'])).toBe('relay rerun');
+  // One stage is always a rerun of that stage.
+  expect(relayAsk(['relay:review-stuck'], 'e2e')).toBe('relay rerun e2e');
+  // A posted ask holds the button at its head for a while, then lets go; a new head lets go at once.
+  const sent = { body: 'relay continue', at: '2026-12-16T10:00:00Z', head: 'abc', url: 'u' };
+  const at = Date.parse(sent.at);
+  expect(askPending(sent, 'abc', at + 60_000)).toBe(sent);
+  expect(askPending(sent, 'def', at + 60_000)).toBeUndefined();
+  expect(askPending(sent, 'abc', at + ASK_HOLD_MS)).toBeUndefined();
+  expect(askPending(undefined, 'abc', at)).toBeUndefined();
+});
