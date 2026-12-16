@@ -97,6 +97,59 @@ export async function askRelay(pr: Pick<ReviewPR, 'url' | 'labels' | 'headSha'>,
   return ask;
 }
 
+/** relay watch's page, where the board reads the runs it has going. */
+export const WATCH_URL = 'http://127.0.0.1:4795';
+export const watchUrl = (watch: boolean | string | undefined) => (typeof watch === 'string' && watch.trim() ? watch.trim().replace(/\/+$/, '') : WATCH_URL);
+
+/** One run relay watch has going, by PR. */
+export interface WatchRun {
+  head: string;
+  started: string;
+  /** Where the run is, when its progress file is on this machine (relay watch on this Mac); null from another box. */
+  progress: RelayProgress | null;
+}
+
+/** What relay watch is doing, for the board, or why it couldn't be read. */
+export interface WatchStatus {
+  paused: boolean;
+  looked: string;
+  runs: Record<string, WatchRun>;
+  error?: string;
+}
+
+/**
+ * relay watch's /api/status (relay's internal/watch Status), by PR url. A run's log is a path on the daemon's
+ * machine; its progress file sits beside it, so it's read only when it's here. Pure but for `read`.
+ */
+export function watchRuns(status: any, read: (file: string) => string | null): WatchStatus {
+  const runs: Record<string, WatchRun> = {};
+  for (const r of Array.isArray(status?.running) ? status.running : []) {
+    if (typeof r?.repo !== 'string' || !/^[\w-]+\/\w[\w.-]*$/.test(r.repo) || !Number.isInteger(r.pr)) continue;
+    const log = typeof r.log === 'string' && r.log.startsWith('/') && r.log.endsWith('.log') ? r.log : '';
+    const text = log ? read(progressFile(log)) : null;
+    runs[`https://github.com/${r.repo}/pull/${r.pr}`] = { head: String(r.head ?? ''), started: String(r.started ?? ''), progress: text ? summarizeProgress(text) : null };
+  }
+  return { paused: !!status?.paused, looked: String(status?.looked ?? ''), runs };
+}
+
+let watchCache: { url: string; at: number; status: WatchStatus } | undefined;
+
+/** relay watch's runs now, read at most every 5 seconds. A daemon that's off or unreachable is an error, not a throw. */
+export async function watchStatus(watch: boolean | string | undefined, now = Date.now()): Promise<WatchStatus> {
+  const url = watchUrl(watch);
+  if (watchCache && watchCache.url === url && now - watchCache.at < 5000) return watchCache.status;
+  let status: WatchStatus;
+  try {
+    const res = await fetch(`${url}/api/status`, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    status = watchRuns(await res.json(), (f) => (existsSync(f) ? readFileSync(f, 'utf8') : null));
+  } catch (e) {
+    status = { paused: false, looked: '', runs: {}, error: `relay watch's page at ${url} didn't answer: ${(e as Error).message}` };
+  }
+  watchCache = { url, at: now, status };
+  return status;
+}
+
 const onlyProbe = new Map<string, Promise<boolean>>();
 
 /** Whether `relay run` takes --only, from its help. A command that isn't `… run …` is taken on trust. */

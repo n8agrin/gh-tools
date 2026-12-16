@@ -216,3 +216,36 @@ test('with relay watch, the button asks: go on from where relay stopped, or star
   expect(askPending(sent, 'abc', at + ASK_HOLD_MS)).toBeUndefined();
   expect(askPending(undefined, 'abc', at)).toBeUndefined();
 });
+
+test("relay watch's page: its runs by PR, with progress only from a log on this machine", async () => {
+  const { watchRuns } = await import('../src/relay');
+  const plan = JSON.stringify({ v: 1, kind: 'plan', stages: ['loop', 'e2e'] });
+  const start = JSON.stringify({ v: 1, kind: 'start', stage: 'e2e' });
+  const files: Record<string, string> = { '/w/logs/a_b_7_abc.log.progress.jsonl': `${plan}\n${start}` };
+  const status = {
+    paused: true,
+    looked: '2026-12-16T10:00:00Z',
+    running: [
+      { repo: 'a/b', pr: 7, head: 'abc', started: '2026-12-16T09:58:00Z', log: '/w/logs/a_b_7_abc.log' },
+      // From another box: the log isn't here, so no progress.
+      { repo: 'a/b', pr: 8, head: 'def', started: '2026-12-16T09:59:00Z', log: '/elsewhere/a_b_8.log' },
+      // Not a run's log, or not a repo: left alone.
+      { repo: 'a/b', pr: 9, head: 'x', started: '', log: '/etc/passwd' },
+      { repo: '../x', pr: 1, head: 'x', started: '', log: '' },
+    ],
+  };
+  const w = watchRuns(status, (f) => files[f] ?? null);
+  expect(w.paused).toBe(true);
+  expect(Object.keys(w.runs)).toEqual(['https://github.com/a/b/pull/7', 'https://github.com/a/b/pull/8', 'https://github.com/a/b/pull/9']);
+  expect(w.runs['https://github.com/a/b/pull/7']).toMatchObject({ head: 'abc', progress: { current: 'e2e', stages: ['loop', 'e2e'] } });
+  expect(w.runs['https://github.com/a/b/pull/8'].progress).toBeNull();
+  expect(w.runs['https://github.com/a/b/pull/9'].progress).toBeNull();
+  expect(watchRuns(null, () => null)).toEqual({ paused: false, looked: '', runs: {} });
+});
+
+test("relay watch's page that doesn't answer is an error, not a throw", async () => {
+  const { watchStatus } = await import('../src/relay');
+  const s = await watchStatus('http://127.0.0.1:1');
+  expect(s.runs).toEqual({});
+  expect(s.error).toContain('127.0.0.1:1');
+});
