@@ -50,6 +50,7 @@ const state = {
   })(),
   // Grouped by stack: one row per stack across the lanes. Which rows are folded or hidden is remembered by stack.
   group: stored('boardGroup', false),
+  hideDrafts: stored('boardHideDrafts', false),
   folded: new Set(stored('boardFolded', [])),
   hidden: new Set(stored('boardHidden', [])),
   aside: {},
@@ -94,6 +95,8 @@ function age(iso) {
 }
 
 const isAside = (p) => state.aside[p.url] && state.aside[p.url] >= p.updatedAt;
+/** Drafts leave every lane while Hide drafts is on; a stack's pips still show them. */
+const isShown = (p) => !isAside(p) && !(state.hideDrafts && p.isDraft);
 const stageOf = (p) => state.stages[p.url] ?? { key: 'hunt', why: '', next: 'hunt', findings: 0, stalePass: false, relayRan: false, blockers: [] };
 /** Badge text and title for each reason a card is Blocked (`blockers` from src/stage.ts). */
 const BLOCKER = {
@@ -128,7 +131,7 @@ const matches = (p) => {
 
 /** The columns, each with its cards in order, and the flat order the keys walk. */
 function visible() {
-  const open = state.prs.filter((p) => !isAside(p) && matches(p));
+  const open = state.prs.filter((p) => isShown(p) && matches(p));
   const stacks = findStacks(state.prs);
   if (state.group) return grouped(open, stacks);
   const cols = STAGES.map(([key, label, rule]) => {
@@ -216,6 +219,13 @@ function toggleGroup() {
   state.group = !state.group;
   store('boardGroup', state.group);
   say(state.group ? 'Grouped by stack · c folds the selected row · g to ungroup' : 'Ungrouped');
+}
+
+function toggleDrafts() {
+  state.hideDrafts = !state.hideDrafts;
+  store('boardHideDrafts', state.hideDrafts);
+  // The footer counts the hidden drafts, so clear any older message off it.
+  say('');
 }
 
 function toggleSet(set, key, id) {
@@ -350,6 +360,7 @@ function renderBoard(v) {
     return;
   }
   $('#group').setAttribute('aria-pressed', state.group);
+  $('#drafts').setAttribute('aria-pressed', state.hideDrafts);
   if (state.group) {
     redraw(main, renderGrouped(v), '.card[data-url]');
     return reveal.show();
@@ -397,6 +408,7 @@ const KEYS = [
   [['q'], 'Go to the review queue'],
   [['d'], 'Fold or show Done, your PRs merged today'],
   [['g'], 'Group by stack: a row per stack across the lanes, the rest under Unstacked'],
+  [['s'], 'Hide or show your drafts'],
   [['c'], "Fold or unfold the selected card's row, when grouped"],
   [['t'], 'Switch between dark and light'],
   [['r'], 'Refresh from GitHub'],
@@ -431,12 +443,14 @@ function render() {
   $('#fetched').title = stale ? state.error : state.watching ? 'Watching GitHub every 15 seconds' : state.pausedUntil ? `GitHub is slow or low on points, so the next look is at ${new Date(state.pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('#fetched').classList.toggle('stale', !!stale);
   $('#theme').textContent = state.theme === 'dark' ? 'Light' : 'Dark';
-  const needs = open.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
-  $('#needs').innerHTML = `<span><b>${needs}</b>need you</span>${v.cols.filter((c) => NEEDS_YOU.includes(c.key)).map((c) => `<span class="s-${c.key}" title="${esc(c.label)}"><i></i><b>${open.filter((p) => stageOf(p).key === c.key).length}</b></span>`).join('')}`;
+  // These sit above the lanes, so they count the cards the lanes can show.
+  const shown = open.filter(isShown);
+  const needs = shown.filter((p) => NEEDS_YOU.includes(stageOf(p).key)).length;
+  $('#needs').innerHTML = `<span><b>${needs}</b>need you</span>${v.cols.filter((c) => NEEDS_YOU.includes(c.key)).map((c) => `<span class="s-${c.key}" title="${esc(c.label)}"><i></i><b>${shown.filter((p) => stageOf(p).key === c.key).length}</b></span>`).join('')}`;
   renderBoard(v);
   const drafts = open.filter((p) => p.isDraft).length;
-  $('#status').textContent = state.status || (state.prs.length ? `${plural(open.length, 'open PR')}${drafts ? `, ${drafts} of them ${drafts === 1 ? 'a draft' : 'drafts'}` : ''} · cards don't drag, GitHub sets the stage` : '');
-  const footer = [['h j k l', 'move'], ['↵', 'open'], ['o', 'github'], ['⇧R', 'review'], ['x', 'aside'], ['/', 'filter'], ['g', 'stacks'], ['v', 'list'], ['?', 'keys']];
+  $('#status').textContent = state.status || (state.prs.length ? `${plural(open.length, 'open PR')}${drafts ? (state.hideDrafts ? `, ${plural(drafts, 'draft')} hidden` : `, ${drafts} of them ${drafts === 1 ? 'a draft' : 'drafts'}`) : ''} · cards don't drag, GitHub sets the stage` : '');
+  const footer = [['h j k l', 'move'], ['↵', 'open'], ['o', 'github'], ['⇧R', 'review'], ['x', 'aside'], ['/', 'filter'], ['g', 'stacks'], ['s', 'drafts'], ['v', 'list'], ['?', 'keys']];
   $('#keys').innerHTML = footer.map(([k, t]) => `<span><kbd>${esc(k)}</kbd>${esc(t)}</span>`).join('');
   renderHelp();
 }
@@ -655,6 +669,7 @@ function onKey(e) {
     q: () => (location.href = '/queue'),
     d: () => toggleDone(),
     g: () => toggleGroup(),
+    s: () => toggleDrafts(),
     c: () => foldCurrent(),
     t: () => setTheme(state.theme === 'dark' ? 'light' : 'dark'),
     Escape: () => state.filter && ((search.value = ''), (state.filter = ''), render()),
@@ -668,6 +683,7 @@ document.addEventListener('keydown', (e) => reveal.by(() => onKey(e)));
 
 $('#search').addEventListener('input', (e) => reveal.by(() => ((state.filter = e.target.value), render())));
 $('#group').addEventListener('click', (e) => (e.currentTarget.blur(), toggleGroup()));
+$('#drafts').addEventListener('click', (e) => (e.currentTarget.blur(), toggleDrafts()));
 $('#theme').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
 $('#board').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
